@@ -73,7 +73,17 @@ async function solveChallenge(rootUrl, locale) {
   });
   try {
     const page = await ctx.newPage();
-    await page.goto(`${rootUrl}/c/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await page.goto(`${rootUrl}/c/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+        break;
+      } catch (err) {
+        // Transient errors like ERR_NETWORK_CHANGED right after container start would otherwise kill the run
+        if (attempt >= 6) throw err;
+        log.warning(`Solver: navigation failed (attempt ${attempt}), retrying: ${err.message.split("\n")[0]}`);
+        await page.waitForTimeout(5000 * attempt);
+      }
+    }
 
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
