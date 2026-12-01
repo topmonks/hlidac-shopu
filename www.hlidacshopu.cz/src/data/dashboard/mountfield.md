@@ -4,4 +4,4 @@ link: https://docs.google.com/spreadsheets/d/1q3WIq7XNTUhEDcA8PEKwN1QvwFeXqlZzuI
 rating: 1
 ---
 
-2025/11: Neshody ve slevách u Mountfield.cz vznikají cyklickým opakováním slev či reálným navýšením prodejní ceny - v naprosté většině se ale jedná o klubové slevy, na které se pravidla dle EU směrnice bohužel nevztahují. Běžné slevy pak často vykazují navýšení referenční ceny bez ohledu na minimální prodejní cenu 30 dní před slevovou akcí.
+2026/11: Neshody ve slevách u Mountfield.cz vznikají cyklickým opakováním slev či referováním k MOC - v naprosté většině se ale jedná o klubové slevy, na které se pravidla dle EU směrnice bohužel nevztahují. U běžných slev jde často o referování k MOC.
