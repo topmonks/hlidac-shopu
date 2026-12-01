@@ -34,6 +34,15 @@
       height: 21px;
     }
 
+    .dashboard-row .sprite img {
+      /* 3:1 box sits between the narrowest (~1.2:1) and widest (~7.5:1) logos, so their surfaces stay close */
+      width: 111px;
+      height: 37px;
+      object-fit: contain;
+      /* keep the row height the same as with the old 21px logos */
+      margin-block: calc((21px - 37px) / 2);
+    }
+
     .dashboard-row td,
     .dashboard-row th {
       border: 1px solid #ebeef2;
