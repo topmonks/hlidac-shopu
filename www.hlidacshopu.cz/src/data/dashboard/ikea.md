@@ -5,5 +5,5 @@ rating: 2
 hidden: false
 ---
 
-Neshody ve slevě pramení z příliš dlouhé platnosti slev (stejná “sleva” po dobu více než 180 dní). Případné neshody ve slevě jsou způsobeny rozdílným přístupem k výpočtu v případě chybějící datové historie.
+2026/11: Neshody ve slevě pramení z příliš dlouhé platnosti slev (stejná “sleva” po dobu více než 180 dní). Případné neshody ve slevě jsou způsobeny rozdílným přístupem k výpočtu v případě chybějící datové historie.
 
