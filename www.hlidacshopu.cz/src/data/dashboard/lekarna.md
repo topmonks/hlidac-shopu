@@ -4,4 +4,5 @@ link: https://docs.google.com/spreadsheets/d/1v_tSB8DHqlkHT6xo5hBVRfa2-KYcxCOJqv
 rating: 2
 ---
 
-2025/11: Lekarna.cz běžné slevy vyčísluje správně. Nyní ale musíme vytknout, že v případě cen s kódem nezohledňuje takovou prodejní cenu při budoucích slevových akcích, které pak z tohoto důvodu uvádějí nesprávnou výši slev. Ceny s kódem tak nepoužívají v souladu se stávajícími pravidly.
+2026/11: Lekarna.cz běžné slevy vyčísluje správně, ale dlouhodobě jí vytýkáme, že v případě cen s kódem nezohledňuje takovou prodejní cenu při budoucích slevových akcích, které pak z tohoto důvodu uvádějí nesprávnou výši slev. Ceny s kódem tak nepoužívá v souladu se stávajícími pravidly.
+Ceny s kódem nezohledňovala ani při Black Friday 2026.
