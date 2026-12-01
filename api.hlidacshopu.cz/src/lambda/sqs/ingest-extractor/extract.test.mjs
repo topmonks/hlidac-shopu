@@ -119,6 +119,10 @@ test.serial("doesn't keep the files in memory", async t => {
     await sendMessage(body);
     // a leak only grows, so a few samples of the ~170 messages are enough
     if (++calls % 40 === 0) {
+      // on Node 26 the buffers one gc collects are still counted till the next one
+      // (up to 55 MB right after the first gc, 0.2 MB after the second)
+      globalThis.gc();
+      await setImmediate();
       globalThis.gc();
       retained = Math.max(retained, process.memoryUsage().arrayBuffers - zip.length);
     }
