@@ -25,6 +25,12 @@
   }
 }
 
+#e-shopy img {
+  width: 97px;
+  height: 35px;
+  object-fit: contain;
+}
+
 .attendant {
   content-visibility: auto;
 
