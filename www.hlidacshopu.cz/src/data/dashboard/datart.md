@@ -4,4 +4,5 @@ link: https://docs.google.com/spreadsheets/d/19d_xSz46xdjPwTqO3LTPUhLtkiiTF73R1u
 rating: 2
 ---
 
-2025/11: Datart.cz běžné slevy vyčísluje správně. Nyní ale musíme vytknout, že v případě cen s kódem nezohledňuje takovou prodejní cenu při budoucích slevových akcích, které pak z tohoto důvodu uvádějí nesprávnou výši slev. Ceny s kódem tak nepoužívají v souladu se stávajícími pravidly.
+2026/11: Datart.cz běžné slevy vyčísluje správně. Dlouhodobě mu ale vytýkáme, že ceny  s kódem nepočítá do výchozí ceny u následujících slevových akcí, takže uváděné slevy pak neodpovídají skutečnosti. To je v rozporu se současnými pravidly.
+Při Black Friday 2026 jsme měli výhrady ke 45 % akčních produktů, u nichž nezapočítal ceny s veřejným slevovým kódem do minimální ceny před akcí.
