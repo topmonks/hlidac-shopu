@@ -10,9 +10,9 @@
 # and delete .circleci/.
 #
 # Every job that reads a secret or writes to GitHub runs in the `release`
-# environment, which admits only trunk and extension-* tags. The AWS role
-# gha-hs-deploy trusts the OIDC subject of that environment, so store
-# credentials (Secrets Manager) are out of reach for any other ref.
+# environment, which admits only trunk and extension-* tags and needs an owner's
+# approval. The AWS role gha-hs-release trusts only the OIDC subject of that
+# environment and can read only the Chrome, AMO and Slack secrets.
 name: Publish extensions
 
 on:
@@ -27,7 +27,7 @@ concurrency:
 
 env:
   AWS_REGION: eu-central-1
-  AWS_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-deploy
+  AWS_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-release
   SLACK_CHANNEL: C01D0AGB96V # ntf-hlidac-shopu
 
 jobs:
