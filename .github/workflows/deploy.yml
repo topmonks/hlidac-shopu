@@ -8,7 +8,7 @@
 # and delete .circleci/.
 #
 # AWS access is the OIDC role gha-hs-deploy (topmonks/infrastructure,
-# aws/gha-oidc/hlidac-shopu.tf). It trusts only jobs on refs/heads/trunk of
+# aws/gha-oidc-hlidac-shopu/). It trusts only jobs on refs/heads/trunk of
 # this repository, so a run from any other branch, tag or pull request is
 # refused by AWS even if the `if:` guards below were removed.
 name: Deploy
