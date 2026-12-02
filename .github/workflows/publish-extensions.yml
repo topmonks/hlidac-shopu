@@ -10,7 +10,7 @@
 # and delete .circleci/.
 #
 # Every job that reads a secret or writes to GitHub runs in the `release`
-# environment, which admits only trunk and extension-* tags and needs an owner's
+# environment, which admits only extension-* tags and needs a second owner's
 # approval. The AWS role gha-hs-release trusts only the OIDC subject of that
 # environment and can read only the Chrome, AMO and Slack secrets.
 name: Publish extensions
