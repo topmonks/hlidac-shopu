@@ -61,13 +61,36 @@ jobs:
           role-session-name: hlidac-shopu-publish-chrome-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
       # JSON {"CLIENT_ID": ..., "CLIENT_SECRET": ..., "REFRESH_TOKEN": ...};
-      # becomes CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN.
+      # becomes CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN. The Slack
+      # token is a plain string and stays SLACK_BOT_TOKEN.
       - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
         with:
-          secret-ids: CWS,gha/hlidac-shopu/chrome-webstore
+          secret-ids: |
+            CWS,gha/hlidac-shopu/chrome-webstore
+            SLACK_BOT_TOKEN,gha/hlidac-shopu/slack-bot-token
           parse-json-secrets: true
       - name: Publish to the Chrome Web Store
         run: CLIENT_ID="$CWS_CLIENT_ID" CLIENT_SECRET="$CWS_CLIENT_SECRET" REFRESH_TOKEN="$CWS_REFRESH_TOKEN" yarn publish:chrome
+      # Per job, as on CircleCI; a separate notify job would need a second
+      # approval of the release environment.
+      - name: Post the result to Slack
+        if: ${{ always() }}
+        env:
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${SLACK_BOT_TOKEN:-}" ]; then echo "::warning::No Slack token (the job failed before reading it)"; exit 0; fi
+          if [ "$STATUS" = success ]; then
+            text="<!here> :white_check_mark: $GITHUB_REF_NAME published to Chrome Web Store: $RUN_URL"
+          else
+            text=":red_circle: $GITHUB_REF_NAME Chrome Web Store publish $STATUS: $RUN_URL"
+          fi
+          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" '{channel: $channel, text: $text}' |
+            curl --fail-with-body -sS https://slack.com/api/chat.postMessage \
+              -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @- > response.json
+          jq -e .ok response.json > /dev/null
 
   publish-firefox:
     needs: ci
@@ -97,11 +120,33 @@ jobs:
       # becomes WEB_EXT_API_KEY and WEB_EXT_API_SECRET, which web-ext reads.
       - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
         with:
-          secret-ids: WEB_EXT,gha/hlidac-shopu/firefox-amo
+          secret-ids: |
+            WEB_EXT,gha/hlidac-shopu/firefox-amo
+            SLACK_BOT_TOKEN,gha/hlidac-shopu/slack-bot-token
           parse-json-secrets: true
       # Never rerun this job for a version AMO already accepted (duplicate-version error).
       - name: Publish to addons.mozilla.org
         run: yarn publish:firefox
+      # Per job, as on CircleCI; a separate notify job would need a second
+      # approval of the release environment.
+      - name: Post the result to Slack
+        if: ${{ always() }}
+        env:
+          STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "${SLACK_BOT_TOKEN:-}" ]; then echo "::warning::No Slack token (the job failed before reading it)"; exit 0; fi
+          if [ "$STATUS" = success ]; then
+            text="<!here> :white_check_mark: $GITHUB_REF_NAME published to addons.mozilla.org: $RUN_URL"
+          else
+            text=":red_circle: $GITHUB_REF_NAME addons.mozilla.org publish $STATUS: $RUN_URL"
+          fi
+          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" '{channel: $channel, text: $text}' |
+            curl --fail-with-body -sS https://slack.com/api/chat.postMessage \
+              -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @- > response.json
+          jq -e .ok response.json > /dev/null
 
   github-release:
     needs: ci
@@ -121,38 +166,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --generate-notes --notes-file CHANGELOG.md
-
-  notify:
-    needs: [ci, publish-chrome, publish-firefox, github-release]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'extension-') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: release
-    permissions:
-      id-token: write
-    steps:
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
-          role-session-name: hlidac-shopu-notify-${{ github.run_id }}
-          aws-region: ${{ env.AWS_REGION }}
-      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
-        with:
-          secret-ids: SLACK_BOT_TOKEN,gha/hlidac-shopu/slack-bot-token
-      - name: Post to Slack
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          summary=$(jq -r 'to_entries | map("\(.key): \(.value.result)") | join(", ")' <<<"$RESULTS")
-          if jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" > /dev/null; then
-            text="<!here> :white_check_mark: $GITHUB_REF_NAME published to Chrome and Firefox ($summary): $RUN_URL"
-          else
-            text=":red_circle: $GITHUB_REF_NAME release failed ($summary): $RUN_URL"
-          fi
-          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" '{channel: $channel, text: $text}' |
-            curl --fail-with-body -sS https://slack.com/api/chat.postMessage \
-              -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
-              -H "Content-Type: application/json; charset=utf-8" \
-              --data-binary @- | tee response.json
-          jq -e .ok response.json > /dev/null
