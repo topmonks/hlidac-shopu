@@ -33,7 +33,7 @@ env:
 
 jobs:
   # Same gate as CircleCI: provision waits for test-api and test-lib,
-  # deploy-site for provision and build-website.
+  # deploy-site for provision and build-website (which needs test-lib).
   ci:
     if: github.ref == 'refs/heads/trunk'
     uses: ./.github/workflows/ci.yml
@@ -72,8 +72,51 @@ jobs:
           pulumi stack select "$PULUMI_STACK"
           pulumi up --yes --skip-preview --stack "$PULUMI_STACK"
 
+  # Same steps as build-website in ci.yml, but with the Cloudinary credentials,
+  # so images missing from src/data/images.json are uploaded (overwrite: false).
+  build-website:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib @hlidac-shopu/web
+      - name: Lint website
+        run: yarn lint:website
+      - name: Export build metadata
+        env:
+          VERSION: ${{ github.sha }}
+        run: |
+          jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
+            > www.hlidacshopu.cz/src/data/build.json
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-build-website-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: CLOUDINARY_URL,gha/hlidac-shopu/cloudinary-url
+      - name: Build website
+        run: yarn build:www.hlidacshopu.cz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website
+          path: public
+          if-no-files-found: error
+          retention-days: 7
+
   deploy-site:
-    needs: provision
+    needs: [provision, build-website]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -120,7 +163,7 @@ jobs:
             --form-string "local_username=$GITHUB_ACTOR"
 
   notify-failure:
-    needs: [ci, provision, deploy-site]
+    needs: [ci, provision, build-website, deploy-site]
     if: failure() && github.ref == 'refs/heads/trunk'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
