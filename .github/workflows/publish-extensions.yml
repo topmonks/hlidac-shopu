@@ -10,9 +10,10 @@
 # and delete .circleci/.
 #
 # Every job that reads a secret or writes to GitHub runs in the `release`
-# environment, which admits only extension-* tags and needs a second owner's
-# approval. The AWS role gha-hs-release trusts only the OIDC subject of that
-# environment and can read only the Chrome, AMO and Slack secrets.
+# environment, which admits only extension-* tags; only repository admins can
+# create those tags (tag ruleset). The AWS role gha-hs-release trusts only the
+# OIDC subject of that environment and can read only the Chrome, AMO and Slack
+# secrets.
 name: Publish extensions
 
 on:
@@ -71,8 +72,7 @@ jobs:
           parse-json-secrets: true
       - name: Publish to the Chrome Web Store
         run: CLIENT_ID="$CWS_CLIENT_ID" CLIENT_SECRET="$CWS_CLIENT_SECRET" REFRESH_TOKEN="$CWS_REFRESH_TOKEN" yarn publish:chrome
-      # Per job, as on CircleCI; a separate notify job would need a second
-      # approval of the release environment.
+      # Per job, as on CircleCI.
       - name: Post the result to Slack
         if: ${{ always() }}
         env:
@@ -127,8 +127,7 @@ jobs:
       # Never rerun this job for a version AMO already accepted (duplicate-version error).
       - name: Publish to addons.mozilla.org
         run: yarn publish:firefox
-      # Per job, as on CircleCI; a separate notify job would need a second
-      # approval of the release environment.
+      # Per job, as on CircleCI.
       - name: Post the result to Slack
         if: ${{ always() }}
         env:
