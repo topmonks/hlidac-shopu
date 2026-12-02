@@ -15,7 +15,7 @@ on:
   workflow_call:
     inputs:
       deploy-gate:
-        description: Run only the jobs the trunk deploy waits for (test-api, test-lib, build-website).
+        description: Run only the jobs the trunk deploy waits for (test-api, test-lib); deploy.yml builds the website itself.
         type: boolean
         default: false
 
@@ -90,11 +90,18 @@ jobs:
             test-results.xml
           if-no-files-found: ignore
 
+  # Checks that the website builds. The deployed build is made in deploy.yml,
+  # which has the Cloudinary credentials and uploads new images.
   build-website:
-    if: github.ref_type != 'tag'
+    if: github.ref_type != 'tag' && !inputs.deploy-gate
     needs: test-lib
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # No credentials here (fork pull requests run this job). The build only
+      # talks to Cloudinary for images missing from src/data/images.json, and
+      # the step below stubs those, so this placeholder is never used for a request.
+      CLOUDINARY_URL: cloudinary://0:x@hlidacshopu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,15 +119,22 @@ jobs:
         run: |
           jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
             > www.hlidacshopu.cz/src/data/build.json
+      - name: Stub Cloudinary manifest entries for images not uploaded yet
+        run: |
+          node -e '
+            const fs = require("node:fs"), path = require("node:path");
+            const src = "www.hlidacshopu.cz/src/cloudinary";
+            const manifest = "www.hlidacshopu.cz/src/data/images.json";
+            const images = JSON.parse(fs.readFileSync(manifest, "utf8"));
+            for (const f of fs.readdirSync(src, { recursive: true })) {
+              if (!/\.(jpe?g|png|gif|svg|webp)$/i.test(f) || images[f]) continue;
+              images[f] = { public_id: path.posix.join("www.hlidacshopu.cz", f.replace(/\.[^.]+$/, "")) };
+              console.log("stubbed", f);
+            }
+            fs.writeFileSync(manifest, JSON.stringify(images, null, 2));
+          '
       - name: Build website
         run: yarn build:www.hlidacshopu.cz
-      # deploy.yml downloads this artifact in the same run and syncs it to S3.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: website
-          path: public
-          if-no-files-found: error
-          retention-days: 7
 
   build-web-extension:
     if: ${{ !inputs.deploy-gate }}
