@@ -1,0 +1,147 @@
+# Production deploy of the API, infrastructure and website, ported from the
+# CircleCI `provision` and `deploy-site` jobs.
+#
+# Until the CircleCI cutover this runs only when started by hand from trunk.
+# At cutover, add to `on:`
+#   push:
+#     branches: [trunk]
+# and delete .circleci/.
+#
+# AWS access is the OIDC role gha-hs-deploy (topmonks/infrastructure,
+# aws/gha-oidc/hlidac-shopu.tf). It trusts only jobs on refs/heads/trunk of
+# this repository, so a run from any other branch, tag or pull request is
+# refused by AWS even if the `if:` guards below were removed.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Queue trunk deploys; a second `pulumi up` would fail on the stack lock.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  AWS_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-deploy
+  PULUMI_BACKEND_URL: s3://pulumi.hlidacshopu.cz
+  PULUMI_STACK: hlidac-shopu-prod
+  SLACK_CHANNEL: C01D0AGB96V # ntf-hlidac-shopu
+
+jobs:
+  # Same gate as CircleCI: provision waits for test-api and test-lib,
+  # deploy-site for provision and build-website.
+  ci:
+    if: github.ref == 'refs/heads/trunk'
+    uses: ./.github/workflows/ci.yml
+    with:
+      deploy-gate: true
+
+  provision:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus @hlidac-shopu/infrastructure @hlidac-shopu/api-lambdas
+      - uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0, installs the CLI only
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-provision-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: PULUMI_CONFIG_PASSPHRASE,gha/hlidac-shopu/pulumi-passphrase
+      - name: pulumi up
+        working-directory: infrastructure
+        run: |
+          pulumi login "$PULUMI_BACKEND_URL"
+          pulumi stack select "$PULUMI_STACK"
+          pulumi up --yes --skip-preview --stack "$PULUMI_STACK"
+
+  deploy-site:
+    needs: provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Rollbar deploy-notification token, unchanged from .circleci/config.yml
+      # where it has been public for years. Rotate it and move it to Secrets
+      # Manager when convenient.
+      ROLLBAR_ACCESS_TOKEN: 224cde202c354c2cabe73cf7ae008471
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: website
+          path: public
+      - uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0, installs the CLI only
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-deploy-site-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: PULUMI_CONFIG_PASSPHRASE,gha/hlidac-shopu/pulumi-passphrase
+      - name: Read the CloudFront distribution from the stack outputs
+        working-directory: infrastructure
+        run: |
+          pulumi login "$PULUMI_BACKEND_URL"
+          pulumi stack select "$PULUMI_STACK"
+          echo "AWS_CLOUDFRONT_DISTRIBUTION_ID=$(pulumi stack output websiteCloudFrontId)" >> "$GITHUB_ENV"
+      - name: Sync to S3
+        run: aws s3 sync public/www.hlidacshopu.cz s3://www.hlidacshopu.cz
+      - name: Invalidate CloudFront
+        run: aws cloudfront create-invalidation --distribution-id "$AWS_CLOUDFRONT_DISTRIBUTION_ID" --paths "/*"
+      - name: Notify Rollbar of the deploy
+        run: |
+          curl --fail-with-body -sS https://api.rollbar.com/api/1/deploy \
+            --form-string "access_token=$ROLLBAR_ACCESS_TOKEN" \
+            --form-string "environment=production" \
+            --form-string "revision=$GITHUB_SHA" \
+            --form-string "local_username=$GITHUB_ACTOR"
+
+  notify-failure:
+    needs: [ci, provision, deploy-site]
+    if: failure() && github.ref == 'refs/heads/trunk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-notify-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: SLACK_BOT_TOKEN,gha/hlidac-shopu/slack-bot-token
+      - name: Post to Slack
+        env:
+          TEXT: ":red_circle: hlidac-shopu deploy failed on trunk (${{ github.sha }}): ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$TEXT" '{channel: $channel, text: $text}' |
+            curl --fail-with-body -sS https://slack.com/api/chat.postMessage \
+              -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @- | tee response.json
+          jq -e .ok response.json > /dev/null

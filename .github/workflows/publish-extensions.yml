@@ -1,0 +1,158 @@
+# Extension release, ported from the CircleCI jobs that ran on extension-* tags:
+# publish-chrome-web-extension, publish-firefox-web-extension, github_release.
+# publish-apple-apps was a placeholder; iOS and macOS builds run in Xcode Cloud.
+#
+# Until the CircleCI cutover this runs only when started by hand on a tag:
+#   gh workflow run publish-extensions.yml --ref extension-X.Y.Z
+# At cutover, add to `on:`
+#   push:
+#     tags: ["extension-*"]
+# and delete .circleci/.
+#
+# Every job that reads a secret or writes to GitHub runs in the `release`
+# environment, which admits only trunk and extension-* tags. The AWS role
+# gha-hs-deploy trusts the OIDC subject of that environment, so store
+# credentials (Secrets Manager) are out of reach for any other ref.
+name: Publish extensions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-extensions-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  AWS_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-deploy
+  SLACK_CHANNEL: C01D0AGB96V # ntf-hlidac-shopu
+
+jobs:
+  # test-lib and build-web-extension (the other CI jobs skip on tags).
+  ci:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'extension-')
+    uses: ./.github/workflows/ci.yml
+
+  publish-chrome:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-extension
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: yarn workspaces focus hlidac-shopu
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-publish-chrome-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      # JSON {"CLIENT_ID": ..., "CLIENT_SECRET": ..., "REFRESH_TOKEN": ...};
+      # becomes CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN.
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: CWS,gha/hlidac-shopu/chrome-webstore
+          parse-json-secrets: true
+      - name: Publish to the Chrome Web Store
+        run: CLIENT_ID="$CWS_CLIENT_ID" CLIENT_SECRET="$CWS_CLIENT_SECRET" REFRESH_TOKEN="$CWS_REFRESH_TOKEN" yarn publish:chrome
+
+  publish-firefox:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-extension
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: yarn workspaces focus hlidac-shopu
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-publish-firefox-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      # JSON {"API_KEY": ..., "API_SECRET": ...} (AMO JWT issuer and secret);
+      # becomes WEB_EXT_API_KEY and WEB_EXT_API_SECRET, which web-ext reads.
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: WEB_EXT,gha/hlidac-shopu/firefox-amo
+          parse-json-secrets: true
+      # Never rerun this job for a version AMO already accepted (duplicate-version error).
+      - name: Publish to addons.mozilla.org
+        run: yarn publish:firefox
+
+  github-release:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-extension
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --generate-notes --notes-file CHANGELOG.md
+
+  notify:
+    needs: [ci, publish-chrome, publish-firefox, github-release]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'extension-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: hlidac-shopu-notify-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        with:
+          secret-ids: SLACK_BOT_TOKEN,gha/hlidac-shopu/slack-bot-token
+      - name: Post to Slack
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          summary=$(jq -r 'to_entries | map("\(.key): \(.value.result)") | join(", ")' <<<"$RESULTS")
+          if jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" > /dev/null; then
+            text="<!here> :white_check_mark: $GITHUB_REF_NAME published to Chrome and Firefox ($summary): $RUN_URL"
+          else
+            text=":red_circle: $GITHUB_REF_NAME release failed ($summary): $RUN_URL"
+          fi
+          jq -n --arg channel "$SLACK_CHANNEL" --arg text "$text" '{channel: $channel, text: $text}' |
+            curl --fail-with-body -sS https://slack.com/api/chat.postMessage \
+              -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+              -H "Content-Type: application/json; charset=utf-8" \
+              --data-binary @- | tee response.json
+          jq -e .ok response.json > /dev/null

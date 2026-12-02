@@ -1,0 +1,164 @@
+# Tests and builds for every push and pull request, ported from the CircleCI
+# `ci` workflow. Runs on GitHub-hosted runners only and reads no secret, so it
+# is safe for pull requests from forks. Never switch it to pull_request_target.
+#
+# deploy.yml and publish-extensions.yml call this workflow (workflow_call) so
+# that deploys and releases are gated on the same jobs. On extension-* tags
+# only test-lib and build-web-extension run, as on CircleCI.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["extension-*"]
+  pull_request:
+  workflow_call:
+    inputs:
+      deploy-gate:
+        description: Run only the jobs the trunk deploy waits for (test-api, test-lib, build-website).
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow is the caller's name when called, so CI and the deploy's
+  # own CI run never share (and cancel) a group.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-actors:
+    if: github.ref_type != 'tag' && !inputs.deploy-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn install --immutable
+      - name: Lint actors
+        run: yarn lint:actors
+      - name: Actors unit tests
+        run: yarn test:actors
+
+  test-api:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib @hlidac-shopu/api-lambdas
+      - name: Lint API
+        run: yarn lint:api
+      - name: API unit tests
+        run: yarn test:api
+
+  test-lib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib
+      # web-test-runner launches the Google Chrome preinstalled on the runner image.
+      - name: Run tests
+        run: yarn test:lib
+      - name: Upload coverage and test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-lib-results
+          path: |
+            coverage
+            test-results.xml
+          if-no-files-found: ignore
+
+  build-website:
+    if: github.ref_type != 'tag'
+    needs: test-lib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib @hlidac-shopu/web
+      - name: Lint website
+        run: yarn lint:website
+      - name: Export build metadata
+        env:
+          VERSION: ${{ github.sha }}
+        run: |
+          jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
+            > www.hlidacshopu.cz/src/data/build.json
+      - name: Build website
+        run: yarn build:www.hlidacshopu.cz
+      # deploy.yml downloads this artifact in the same run and syncs it to S3.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: website
+          path: public
+          if-no-files-found: error
+          retention-days: 7
+
+  build-web-extension:
+    if: ${{ !inputs.deploy-gate }}
+    needs: test-lib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+      - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib @hlidac-shopu/extension
+      - name: Build extension bundle
+        run: yarn build:extension
+      - name: Lint web extension
+        run: |
+          mkdir -p results
+          yarn lint:extension
+          yarn lint:extension --reporter json > results/lint.json
+      - name: Build web extensions
+        # Sequential on purpose: both scripts rename the same web-ext output file.
+        run: |
+          yarn build:chrome
+          yarn build:firefox
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-results
+          path: results
+      # publish-extensions.yml downloads this artifact in the same run:
+      # Chrome uploads the zip, `web-ext sign` (Firefox) repacks ./extension,
+      # which needs the bundled content.js. Paths are kept relative to the repo root.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-extension
+          path: |
+            dist
+            extension/content.js
+          if-no-files-found: error
