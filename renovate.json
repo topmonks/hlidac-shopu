@@ -17,8 +17,10 @@
   "automergeStrategy": "rebase",
   "packageRules": [
     {
+      "description": "A trunk merge runs `pulumi up --skip-preview` and no PR gets a preview: review Pulumi upgrades and check them with a local pulumi preview",
       "groupName": "pulumi",
-      "matchPackageNames": ["@pulumi/{/,}**"]
+      "matchPackageNames": ["@pulumi/{/,}**"],
+      "automerge": false
     },
     {
       "groupName": "crawlee",
@@ -27,6 +29,11 @@
     {
       "groupName": "thi.ng",
       "matchPackageNames": ["@thi.ng/{/,}**"]
+    },
+    {
+      "description": "Every trunk merge deploys to production: review major updates before merging",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
     }
   ]
 }

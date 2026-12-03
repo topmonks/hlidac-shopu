@@ -22,9 +22,10 @@ permissions:
 # GitHub keeps one running and one pending run per group, and a newer run
 # replaces the pending one. That is fine: the newer commit contains the older.
 #
-# Never re-run an old Deploy run after trunk has moved on: a re-run reuses its
-# original commit, so `pulumi up` would roll the infrastructure back. Start a
-# new run on trunk instead.
+# Don't re-run an old Deploy run after trunk has moved on: a re-run reuses its
+# original commit, so `pulumi up` would roll the infrastructure back. provision
+# and deploy-site cancel such a run themselves (step "Stop if trunk has moved
+# on"); start a new run on trunk instead.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -53,9 +54,26 @@ jobs:
     # until an AWS admin deletes it. `pulumi cancel` does not work on S3 backends.
     timeout-minutes: 45
     permissions:
+      actions: write # only to cancel a stale run, see the first step
       contents: read
       id-token: write
     steps:
+      # A re-run reuses its run's original commit. Once trunk has moved on, an
+      # old run would roll production back (and would replace the newer run
+      # waiting in deploy-production). So a run whose commit is no longer the
+      # tip of trunk cancels itself: cancelled, not failed, so no Slack alarm.
+      - name: Stop if trunk has moved on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/trunk | cut -f1)
+          if [ -z "$tip" ]; then echo "::error::Could not read the tip of trunk"; exit 1; fi
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Cancelling: start a new Deploy on trunk instead."
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 120
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -141,9 +159,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: write # only to cancel a stale run, see the first step
       contents: read
       id-token: write
     steps:
+      # A re-run reuses its run's original commit. Once trunk has moved on, an
+      # old run would roll production back (and would replace the newer run
+      # waiting in deploy-production). So a run whose commit is no longer the
+      # tip of trunk cancels itself: cancelled, not failed, so no Slack alarm.
+      - name: Stop if trunk has moved on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/trunk | cut -f1)
+          if [ -z "$tip" ]; then echo "::error::Could not read the tip of trunk"; exit 1; fi
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Cancelling: start a new Deploy on trunk instead."
+            gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+            sleep 120
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
