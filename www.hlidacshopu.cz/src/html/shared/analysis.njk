@@ -2,6 +2,29 @@
 <div class="mdc-layout-grid__cell">
   <div class="hs-card">
     <a
+      href="https://blog.apify.com/black-friday-2026-kupony-misto-pravidel/">
+      {% set analyza2026 = collections.images["analyza-2026.png"]["public_id"] %}
+      <img
+        alt=""
+        width="340"
+        height="170"
+        class="responsive"
+        src="{{ analyza2026 | cloudinaryUrl(width=340,height=170,dpr="auto") }}"
+        srcset="{{ analyza2026 | cloudinaryUrl(width=340,height=170,dpr=1) }} 1x,
+                {{ analyza2026 | cloudinaryUrl(width=340,height=170,dpr=1.5) }} 1.5x,
+                {{ analyza2026 | cloudinaryUrl(width=340,height=170,dpr=2) }} 2x"
+        loading="lazy"
+        role="presentation">
+      <h3>BLACK FRIDAY ANALÝZA 2026</h3>
+      <p>Desátá analýza Black Friday od Hlídače shopů ukazuje, že veřejné
+        slevové kupóny se staly nejčastějším způsobem, jak slevy uměle
+        nafouknout.</p>
+    </a>
+  </div>
+</div>
+<div class="mdc-layout-grid__cell">
+  <div class="hs-card">
+    <a
       href="https://blog.apify.com/black-friday-2025-zneuzivani-slevovych-kuponu/">
       {% set analyza2025 = collections.images["analyza-2025.png"]["public_id"] %}
       <img
