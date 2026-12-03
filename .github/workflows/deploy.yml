@@ -7,7 +7,9 @@
 # AWS access is the OIDC role gha-hs-deploy (topmonks/infrastructure,
 # aws/gha-oidc-hlidac-shopu/). It trusts only jobs on refs/heads/trunk of
 # this repository, so a run from any other branch, tag or pull request is
-# refused by AWS even if the `if:` guards below were removed.
+# refused by AWS even if the `if:` guards below were removed. build-website
+# is the exception: it runs in environment website-build (trunk only) and
+# assumes gha-hs-build, which can read the Cloudinary URL and nothing else.
 name: Deploy
 
 on:
@@ -109,6 +111,11 @@ jobs:
     needs: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # The build runs the website's whole npm dependency tree. The environment
+    # gives this job its own OIDC subject, so code in it can't assume
+    # gha-hs-deploy; gha-hs-build trusts only that subject and can read only
+    # cloudinary-url. Its deployment policy admits only trunk. Don't remove it.
+    environment: website-build
     permissions:
       contents: read
       id-token: write
@@ -129,16 +136,12 @@ jobs:
         run: |
           jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
             > www.hlidacshopu.cz/src/data/build.json
-      # The build runs a large npm dependency tree and needs only CLOUDINARY_URL,
-      # so the AWS session stays in step outputs and is passed to the secret
-      # step alone: later steps get no ready-made AWS credentials. This is not
-      # isolation. The job has id-token: write, so code in any step could still
-      # request an OIDC token and assume gha-hs-deploy. Real isolation needs this
-      # job in its own environment with a role that can read only cloudinary-url.
+      # The AWS session stays in step outputs and goes to the secret step alone,
+      # so the build steps get no ready-made credentials.
       - id: aws
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::669975716376:role/gha-hs-build
           role-session-name: hlidac-shopu-build-website-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
           output-env-credentials: false
