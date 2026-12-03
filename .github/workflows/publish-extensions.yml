@@ -4,6 +4,8 @@
 #
 # Until the CircleCI cutover this runs only when started by hand on a tag:
 #   gh workflow run publish-extensions.yml --ref extension-X.Y.Z
+# The run uses this file as it is at the tag's commit, so only tags created
+# after this workflow was merged can be published this way.
 # At cutover, add to `on:`
 #   push:
 #     tags: ["extension-*"]

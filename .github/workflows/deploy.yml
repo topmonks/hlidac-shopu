@@ -108,8 +108,11 @@ jobs:
           jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
             > www.hlidacshopu.cz/src/data/build.json
       # The build runs a large npm dependency tree and needs only CLOUDINARY_URL,
-      # so the AWS session stays in step outputs, is passed to the secret step
-      # alone, and never reaches the environment of later steps.
+      # so the AWS session stays in step outputs and is passed to the secret
+      # step alone: later steps get no ready-made AWS credentials. This is not
+      # isolation. The job has id-token: write, so code in any step could still
+      # request an OIDC token and assume gha-hs-deploy. Real isolation needs this
+      # job in its own environment with a role that can read only cloudinary-url.
       - id: aws
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
