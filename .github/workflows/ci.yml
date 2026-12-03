@@ -4,13 +4,13 @@
 #
 # deploy.yml and publish-extensions.yml call this workflow (workflow_call) so
 # that deploys and releases are gated on the same jobs. On extension-* tags
-# only test-lib and build-web-extension run, as on CircleCI.
+# publish-extensions.yml runs only test-lib and build-web-extension, as on
+# CircleCI; this workflow has no tag trigger of its own, so a tag isn't built twice.
 name: CI
 
 on:
   push:
     branches: ["**"]
-    tags: ["extension-*"]
   pull_request:
   workflow_call:
     inputs:
