@@ -35,6 +35,7 @@ concurrency:
 env:
   AWS_REGION: eu-central-1
   AWS_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-deploy
+  AWS_BUILD_ROLE_ARN: arn:aws:iam::669975716376:role/gha-hs-build
   PULUMI_BACKEND_URL: s3://pulumi.hlidacshopu.cz
   PULUMI_STACK: hlidac-shopu-prod
   SLACK_CHANNEL: C01D0AGB96V # ntf-hlidac-shopu
@@ -84,10 +85,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No yarn cache here: this job holds gha-hs-deploy and runs installed
+      # binaries (esbuild, pulumi plugins), and the trunk cache is also written
+      # by jobs that run the whole dependency tree without that role. Yarn
+      # skips the checksum of some cached packages (237 lockfile entries have
+      # none, @esbuild/linux-x64 among them), so a poisoned cache would run here.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: yarn
+          package-manager-cache: false
       - run: yarn workspaces focus @hlidac-shopu/infrastructure @hlidac-shopu/api-lambdas
       - uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0, installs the CLI only
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -141,7 +147,7 @@ jobs:
       - id: aws
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: arn:aws:iam::669975716376:role/gha-hs-build
+          role-to-assume: ${{ env.AWS_BUILD_ROLE_ARN }}
           role-session-name: hlidac-shopu-build-website-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
           output-env-credentials: false
