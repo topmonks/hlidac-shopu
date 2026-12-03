@@ -562,7 +562,8 @@
             <dl class="mdc-layout-grid__cell mdc-layout-grid__cell--span-8-tablet">
               <dt class="text--grey">Celkové hodnocení</dt>
               <dd class="number">
-                <data property="ratingValue" id="rating-value" value="4.8">4,8</data>
+                {% set rating = averageRating(collections.stats) %}
+                <data property="ratingValue" id="rating-value" value="{{ rating }}">{{ rating.toLocaleString("cs", { minimumFractionDigits: 1 }) }}</data>
                 ⭑
               </dd>
             </dl>

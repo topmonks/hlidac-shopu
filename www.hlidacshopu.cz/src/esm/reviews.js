@@ -14,6 +14,7 @@ addEventListener("DOMContentLoaded", async e => {
   render(reviews.map(reviewTemplate), reviewsRoot);
 });
 
+// Avatars are hidden, put ${avatarTemplate(author)} back into the review header to show them
 function avatarTemplate({ name, image }) {
   return when(
     image,
@@ -44,10 +45,7 @@ function reviewTemplate({ author, datePublished, reviewBody, reviewRating }) {
       style="${style}"
     >
       <link property="itemReviewed" href="https://www.hlidacshopu.cz/" />
-      <div
-        class="review__header ${author.image == null ? "review__header--no-avatar" : ""}"
-      >
-        ${avatarTemplate(author)}
+      <div class="review__header review__header--no-avatar">
         <span property="author" typeof="Person" class="review__author"
           ><span property="name">${author.name}</span></span
         ><br />
