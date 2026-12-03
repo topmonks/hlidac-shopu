@@ -62,8 +62,9 @@ jobs:
           path: artifact
       - name: Take the Chrome zip from the artifact
         run: |
-          src="artifact/dist/chrome-extension-$(PRINT=manifest ./version.sh).zip"
-          if [ ! -f "$src" ] || [ -L "$src" ]; then echo "::error::$src is missing"; exit 1; fi
+          v=$(PRINT=manifest ./version.sh) || { echo "::error::version.sh: $v"; exit 1; }
+          src="artifact/dist/chrome-extension-$v.zip"
+          if [ ! -f "$src" ] || [ -L "$src" ]; then echo "::error::$src is missing or a symlink"; exit 1; fi
           mkdir -p dist
           cp -- "$src" dist/
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -127,7 +128,7 @@ jobs:
       - name: Take the bundled content.js from the artifact
         run: |
           src=artifact/extension/content.js
-          if [ ! -f "$src" ] || [ -L "$src" ]; then echo "::error::$src is missing"; exit 1; fi
+          if [ ! -f "$src" ] || [ -L "$src" ]; then echo "::error::$src is missing or a symlink"; exit 1; fi
           cp -- "$src" extension/content.js
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
