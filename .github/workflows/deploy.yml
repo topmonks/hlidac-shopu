@@ -144,11 +144,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      # Rollbar deploy-notification token, unchanged from .circleci/config.yml
-      # where it has been public for years. Rotate it and move it to Secrets
-      # Manager when convenient.
-      ROLLBAR_ACCESS_TOKEN: 224cde202c354c2cabe73cf7ae008471
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -178,13 +173,24 @@ jobs:
         run: aws s3 sync public/www.hlidacshopu.cz s3://www.hlidacshopu.cz
       - name: Invalidate CloudFront
         run: aws cloudfront create-invalidation --distribution-id "$AWS_CLOUDFRONT_DISTRIBUTION_ID" --paths "/*"
+      # Rollbar's deploy API needs a project token with post_server_item; the
+      # token in .circleci/config.yml is post_client_item and gets 403. This one
+      # comes from Secrets Manager (gha/hlidac-shopu/rollbar-deploy-token) and
+      # stays in this step: it is never written to GITHUB_ENV. If the token can't
+      # be read or Rollbar refuses it, this step fails without failing the run:
+      # a failed notification does not undo the deploy.
       - name: Notify Rollbar of the deploy
+        continue-on-error: true
         run: |
-          curl --fail-with-body -sS https://api.rollbar.com/api/1/deploy \
-            --form-string "access_token=$ROLLBAR_ACCESS_TOKEN" \
-            --form-string "environment=production" \
-            --form-string "revision=$GITHUB_SHA" \
-            --form-string "local_username=$GITHUB_ACTOR"
+          token=$(aws secretsmanager get-secret-value \
+            --secret-id gha/hlidac-shopu/rollbar-deploy-token \
+            --query SecretString --output text)
+          echo "::add-mask::$token"
+          jq -n --arg rev "$GITHUB_SHA" --arg user "$GITHUB_ACTOR" \
+            '{environment: "production", revision: $rev, local_username: $user, status: "succeeded"}' \
+            | curl --fail-with-body -sS -X POST https://api.rollbar.com/api/1/deploy \
+                -H "X-Rollbar-Access-Token: $token" \
+                -H "Content-Type: application/json" --data-binary @-
 
   notify-failure:
     needs: [ci, provision, build-website, deploy-site]
