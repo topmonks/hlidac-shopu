@@ -78,6 +78,7 @@ jobs:
           cache: yarn
       - run: yarn workspaces focus hlidac-shopu @hlidac-shopu/lib
       # web-test-runner launches the Google Chrome preinstalled on the runner image.
+      # It runs in lib/ (yarn workspace), so its coverage lands in lib/coverage.
       - name: Run tests
         run: yarn test:lib
       - name: Upload coverage and test results
@@ -85,9 +86,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-lib-results
-          path: |
-            coverage
-            test-results.xml
+          path: lib/coverage
           if-no-files-found: ignore
 
   # Checks that the website builds. The deployed build is made in deploy.yml,
