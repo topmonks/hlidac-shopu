@@ -1,6 +1,6 @@
 # Hlídač Shopů
 
-[![CircleCI](https://circleci.com/gh/topmonks/hlidac-shopu.svg?style=shield)](https://circleci.com/gh/topmonks/hlidac-shopu)
+[![CI](https://github.com/topmonks/hlidac-shopu/actions/workflows/ci.yml/badge.svg?branch=trunk)](https://github.com/topmonks/hlidac-shopu/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/topmonks/hlidac-shopu/branch/trunk/graph/badge.svg?token=nlCFOKXCHx)](https://codecov.io/gh/topmonks/hlidac-shopu)
 [![CodeFactor](https://www.codefactor.io/repository/github/topmonks/hlidac-shopu/badge)](https://www.codefactor.io/repository/github/topmonks/hlidac-shopu)
 [![CodeScene Code Health](https://codescene.io/projects/10253/status-badges/code-health)](https://codescene.io/projects/10253)

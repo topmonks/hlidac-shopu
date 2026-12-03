@@ -2,14 +2,11 @@
 # publish-chrome-web-extension, publish-firefox-web-extension, github_release.
 # publish-apple-apps was a placeholder; iOS and macOS builds run in Xcode Cloud.
 #
-# Until the CircleCI cutover this runs only when started by hand on a tag:
+# Runs when a repository admin pushes an extension-* tag, as CircleCI did. To
+# retry a release by hand:
 #   gh workflow run publish-extensions.yml --ref extension-X.Y.Z
-# The run uses this file as it is at the tag's commit, so only tags created
-# after this workflow was merged can be published this way.
-# At cutover, add to `on:`
-#   push:
-#     tags: ["extension-*"]
-# and delete .circleci/.
+# A run uses this file as it is at the tag's commit, so tags older than this
+# workflow can't be published this way.
 #
 # Every job that reads a secret or writes to GitHub runs in the `release`
 # environment, which admits only extension-* tags; only repository admins can
@@ -19,6 +16,8 @@
 name: Publish extensions
 
 on:
+  push:
+    tags: ["extension-*"]
   workflow_dispatch:
 
 permissions:

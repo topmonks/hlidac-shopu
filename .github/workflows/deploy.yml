@@ -1,11 +1,8 @@
 # Production deploy of the API, infrastructure and website, ported from the
 # CircleCI `provision` and `deploy-site` jobs.
 #
-# Until the CircleCI cutover this runs only when started by hand from trunk.
-# At cutover, add to `on:`
-#   push:
-#     branches: [trunk]
-# and delete .circleci/.
+# Runs on every push to trunk, as CircleCI did. Start it by hand (Run workflow
+# on trunk) to redeploy the current trunk.
 #
 # AWS access is the OIDC role gha-hs-deploy (topmonks/infrastructure,
 # aws/gha-oidc-hlidac-shopu/). It trusts only jobs on refs/heads/trunk of
@@ -14,6 +11,8 @@
 name: Deploy
 
 on:
+  push:
+    branches: [trunk]
   workflow_dispatch:
 
 permissions:
@@ -174,7 +173,7 @@ jobs:
       - name: Invalidate CloudFront
         run: aws cloudfront create-invalidation --distribution-id "$AWS_CLOUDFRONT_DISTRIBUTION_ID" --paths "/*"
       # Rollbar's deploy API needs a project token with post_server_item; the
-      # token in .circleci/config.yml is post_client_item and gets 403. This one
+      # token CircleCI used is post_client_item and gets 403. This one
       # comes from Secrets Manager (gha/hlidac-shopu/rollbar-deploy-token) and
       # stays in this step: it is never written to GITHUB_ENV. If the token can't
       # be read or Rollbar refuses it, this step fails without failing the run:
