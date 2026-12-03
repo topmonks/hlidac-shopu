@@ -24,8 +24,8 @@ permissions:
 #
 # Don't re-run an old Deploy run after trunk has moved on: a re-run reuses its
 # original commit, so `pulumi up` would roll the infrastructure back. provision
-# and deploy-site cancel such a run themselves (step "Stop if trunk has moved
-# on"); start a new run on trunk instead.
+# and deploy-site catch such a run (step "Stop if trunk has moved on"): it
+# starts a new Deploy on trunk and cancels itself.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -58,18 +58,23 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # A re-run reuses its run's original commit. Once trunk has moved on, an
-      # old run would roll production back (and would replace the newer run
-      # waiting in deploy-production). So a run whose commit is no longer the
-      # tip of trunk cancels itself: cancelled, not failed, so no Slack alarm.
+      # A re-run reuses its run's original commit, so once trunk has moved on an
+      # old run would roll production back. Worse, while queued it has already
+      # replaced the run pending for the trunk tip in deploy-production. So a
+      # run whose commit is no longer the tip starts a fresh Deploy on trunk
+      # and cancels itself (cancelled, not failed: no Slack alarm). The check
+      # is in this job, not a separate one, because "Re-run failed jobs" skips
+      # jobs that passed. actions: write is for these two gh calls; the job
+      # already holds the production AWS role, so it adds little.
       - name: Stop if trunk has moved on
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/trunk | cut -f1)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/trunk" --jq .object.sha)
           if [ -z "$tip" ]; then echo "::error::Could not read the tip of trunk"; exit 1; fi
           if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Cancelling: start a new Deploy on trunk instead."
+            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Starting a new Deploy on trunk and cancelling this one."
+            gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref trunk
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             exit 1
@@ -163,18 +168,23 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # A re-run reuses its run's original commit. Once trunk has moved on, an
-      # old run would roll production back (and would replace the newer run
-      # waiting in deploy-production). So a run whose commit is no longer the
-      # tip of trunk cancels itself: cancelled, not failed, so no Slack alarm.
+      # A re-run reuses its run's original commit, so once trunk has moved on an
+      # old run would roll production back. Worse, while queued it has already
+      # replaced the run pending for the trunk tip in deploy-production. So a
+      # run whose commit is no longer the tip starts a fresh Deploy on trunk
+      # and cancels itself (cancelled, not failed: no Slack alarm). The check
+      # is in this job, not a separate one, because "Re-run failed jobs" skips
+      # jobs that passed. actions: write is for these two gh calls; the job
+      # already holds the production AWS role, so it adds little.
       - name: Stop if trunk has moved on
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/trunk | cut -f1)
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/trunk" --jq .object.sha)
           if [ -z "$tip" ]; then echo "::error::Could not read the tip of trunk"; exit 1; fi
           if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Cancelling: start a new Deploy on trunk instead."
+            echo "::warning::trunk is at $tip, this run deploys $GITHUB_SHA. Starting a new Deploy on trunk and cancelling this one."
+            gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref trunk
             gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 120
             exit 1
