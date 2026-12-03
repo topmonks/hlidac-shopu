@@ -1,0 +1,15 @@
+{
+  "title": "hs-reviews",
+  "description": "Downloads stats and reviews of Hlídač shopů from app stores",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "applePK": {
+      "title": "Apple private key",
+      "type": "string",
+      "description": "App Store Connect API private key (PEM) for the sales reports. Needs the Sales and Reports role, and Admin to request a new analytics snapshot. Without it, Apple downloads are skipped.",
+      "editor": "textarea",
+      "isSecret": true
+    }
+  }
+}

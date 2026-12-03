@@ -8,6 +8,13 @@ function countInteractions(type) {
 const countReviews = countInteractions("ReviewAction");
 const countInstalls = countInteractions("InstallAction");
 
+function averageRating(stats) {
+  const ratings = stats.filter(x => x.ratingValue);
+  const count = ratings.reduce((acc, x) => acc + x.userInteractionCount, 0);
+  const sum = ratings.reduce((acc, x) => acc + x.ratingValue * x.userInteractionCount, 0);
+  return Math.round((sum / count) * 10) / 10;
+}
+
 function countProducts(items) {
   return items
     .filter(x => x.count_all)
@@ -36,5 +43,6 @@ export default {
   },
   countInstalls,
   countReviews,
+  averageRating,
   countProducts
 };
