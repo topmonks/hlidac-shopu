@@ -19,7 +19,13 @@ on:
 permissions:
   contents: read
 
-# Queue trunk deploys; a second `pulumi up` would fail on the stack lock.
+# One deploy at a time; a second `pulumi up` would fail on the stack lock.
+# GitHub keeps one running and one pending run per group, and a newer run
+# replaces the pending one. That is fine: the newer commit contains the older.
+#
+# Never re-run an old Deploy run after trunk has moved on: a re-run reuses its
+# original commit, so `pulumi up` would roll the infrastructure back. Start a
+# new run on trunk instead.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -43,6 +49,9 @@ jobs:
   provision:
     needs: ci
     runs-on: ubuntu-24.04
+    # If this kills `pulumi up`, the stack lock stays in the state bucket
+    # (s3://pulumi.hlidacshopu.cz/.pulumi/locks/) and every later deploy fails
+    # until an AWS admin deletes it. `pulumi cancel` does not work on S3 backends.
     timeout-minutes: 45
     permissions:
       contents: read
@@ -98,12 +107,22 @@ jobs:
         run: |
           jq -n --arg version "$VERSION" '{environment: "production", version: $version}' \
             > www.hlidacshopu.cz/src/data/build.json
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      # The build runs a large npm dependency tree and needs only CLOUDINARY_URL,
+      # so the AWS session stays in step outputs, is passed to the secret step
+      # alone, and never reaches the environment of later steps.
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ env.AWS_ROLE_ARN }}
           role-session-name: hlidac-shopu-build-website-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
+          output-env-credentials: false
+          output-credentials: true
       - uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
         with:
           secret-ids: CLOUDINARY_URL,gha/hlidac-shopu/cloudinary-url
       - name: Build website
@@ -149,7 +168,9 @@ jobs:
         run: |
           pulumi login "$PULUMI_BACKEND_URL"
           pulumi stack select "$PULUMI_STACK"
-          echo "AWS_CLOUDFRONT_DISTRIBUTION_ID=$(pulumi stack output websiteCloudFrontId)" >> "$GITHUB_ENV"
+          # A separate assignment, so a failing `pulumi stack output` fails the step.
+          id=$(pulumi stack output websiteCloudFrontId)
+          echo "AWS_CLOUDFRONT_DISTRIBUTION_ID=$id" >> "$GITHUB_ENV"
       - name: Sync to S3
         run: aws s3 sync public/www.hlidacshopu.cz s3://www.hlidacshopu.cz
       - name: Invalidate CloudFront
