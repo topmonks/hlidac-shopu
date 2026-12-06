@@ -12,6 +12,7 @@ function averageRating(stats) {
   const ratings = stats.filter(x => x.ratingValue);
   const count = ratings.reduce((acc, x) => acc + x.userInteractionCount, 0);
   const sum = ratings.reduce((acc, x) => acc + x.ratingValue * x.userInteractionCount, 0);
+  if (!count) return null;
   return Math.round((sum / count) * 10) / 10;
 }
 

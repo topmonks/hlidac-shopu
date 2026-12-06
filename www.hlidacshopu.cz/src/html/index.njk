@@ -563,7 +563,11 @@
               <dt class="text--grey">Celkové hodnocení</dt>
               <dd class="number">
                 {% set rating = averageRating(collections.stats) %}
-                <data property="ratingValue" id="rating-value" value="{{ rating }}">{{ rating.toLocaleString("cs", { minimumFractionDigits: 1 }) }}</data>
+                {% if rating %}
+                  <data property="ratingValue" id="rating-value" value="{{ rating }}">{{ rating.toLocaleString("cs", { minimumFractionDigits: 1 }) }}</data>
+                {% else %}
+                  <span id="rating-value">–</span>
+                {% endif %}
                 ⭑
               </dd>
             </dl>
