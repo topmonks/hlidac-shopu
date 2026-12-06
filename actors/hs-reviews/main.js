@@ -169,7 +169,7 @@ async function appleDownloadsSince2024(applePK) {
   const snapshots = requests.filter(x => x.attributes.accessType === "ONE_TIME_SNAPSHOT");
 
   let result = null;
-  // ponytail: assumes Apple lists requests oldest first, compare creation dates if it does not
+  // Assumes Apple lists requests oldest first, they have no creation date to sort by
   for (const snapshot of snapshots.toReversed()) {
     result = await readAppleDownloadsReport(applePK, snapshot.id);
     if (result) break;
@@ -252,10 +252,11 @@ function appleReviews(documents) {
  * @returns {UserReview}
  */
 function googleReview(review) {
-  const [, [name, image], rating, body, [createdSeconds]] = review;
+  const [id, [name, image], rating, body, [createdSeconds]] = review;
   return {
     "@context": "https://schema.org",
     "@type": "UserReview",
+    "@id": id,
     "author": {
       "@type": "Person",
       name,
@@ -283,7 +284,7 @@ function googleReview(review) {
  * @returns {UserReview[]}
  */
 function googleReviews(html) {
-  // ponytail: first page only (10 per language), the rest needs Google's internal batchexecute API
+  // First page only (10 per language), the rest needs Google's internal batchexecute API
   const json = html.match(/AF_initDataCallback\(\{key: 'ds:1'.*?data:(.*?), sideChannel/s)?.[1];
   if (!json) throw new Error("Chrome Web Store: reviews data not found");
   return (JSON.parse(json)[1] ?? []).map(googleReview);
@@ -464,6 +465,7 @@ async function saveData({ reviews, stats }) {
   const configuration = { region: "eu-central-1", maxAttempts: 3 };
 
   if (!process.env.AWS_ACCESS_KEY_ID) {
+    if (Actor.isAtHome()) throw new Error("AWS_ACCESS_KEY_ID not set, nothing uploaded");
     log.warning("AWS_ACCESS_KEY_ID not set, skipping upload to S3");
     return;
   }
@@ -532,14 +534,15 @@ function createRequestHandler() {
         break;
       }
       case GOOGLE_REVIEWS: {
-        // The store only lists reviews written in the page language
-        const result = [];
+        // The store only lists reviews written in the page language, language-neutral ones repeat
+        const byId = new Map();
         for (const lang of ["cs", "sk", "en"]) {
           const response = await fetch(`${request.url}&hl=${lang}`, {
             headers: { "User-Agent": BROWSER_USER_AGENT, "Accept-Language": lang }
           });
-          result.push(...googleReviews(await response.text()));
+          for (const review of googleReviews(await response.text())) byId.set(review["@id"], review);
         }
+        const result = Array.from(byId.values());
         await Dataset.pushData(result);
         reviews.push(...result);
         break;
