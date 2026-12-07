@@ -21,20 +21,51 @@ export const Country = {
   SK: "SK"
 };
 
-// Both shops list each product in these sitemaps; the category menus no longer link all categories
-const productSitemaps = {
-  [Country.CZ]: ["https://www.pilulka.cz/sitemaps/products-0.xml", "https://www.pilulka.cz/sitemaps/products-1.xml"],
-  [Country.SK]: ["https://www.pilulka.sk/sitemaps/products-0.xml"]
-};
+export const rootCZ = "https://www.pilulka.cz";
+export const rootSK = "https://www.pilulka.sk";
+
+export const rootWebUrl = country => (country === Country.CZ ? rootCZ : rootSK);
 
 export function buildUrl(domain, link) {
   if (!link) return null;
   return new URL(link, domain).href;
 }
 
+function blackFridayUrl(country) {
+  return [
+    {
+      url: buildUrl(rootWebUrl(country), country === Country.CZ ? "/akce-a-slevy" : "/akcie-a-zlavy"),
+      label: Labels.CATEGORY
+    }
+  ];
+}
+
+function initialCategoriesUrl(country) {
+  return [
+    {
+      url: buildUrl(rootWebUrl(country), "/"),
+      label: Labels.INITIAL_CATEGORIES
+    }
+  ];
+}
+
 function toArray(o) {
   if (Array.isArray(o)) return o;
   return [o];
+}
+
+/**
+ * @param {Country} country
+ * @param {ActorType} type
+ * @param {Array<RequestOptions|string>} urls
+ * @return {RequestOptions[]}
+ */
+function initialRequests(country, type, urls) {
+  if (urls?.length) return urlRequests(urls);
+  if (type === ActorType.BlackFriday) {
+    return blackFridayUrl(country);
+  }
+  return initialCategoriesUrl(country);
 }
 
 /**
@@ -53,6 +84,18 @@ function extractTextFromHtml(textWithHTML) {
 
 function defRouter(processedIds, stats, type) {
   return createHttpRouter({
+    /** @param {HttpCrawlingContext} context */
+    async initialCategories({ body, enqueueLinks, log, response }) {
+      const { document } = parseHTML(body.toString());
+      const linkElements = document.querySelectorAll(`.menu__href`);
+      log.info(
+        `Found categories: ${Array.from(linkElements)
+          .map(link => link.textContent)
+          .join(", ")}`
+      );
+      const links = Array.from(linkElements).map(link => buildUrl(response.url, link.href));
+      await enqueueLinks({ urls: links, label: Labels.CATEGORY });
+    },
     /** @param {HttpCrawlingContext} context */
     async productDetail({ body, log, response }) {
       stats.inc("items");
@@ -205,15 +248,16 @@ async function main() {
     }
   });
 
-  if (urls?.length) {
-    await crawler.run(urlRequests(urls));
-  } else if (country === Country.SK && type === ActorType.BlackFriday) {
-    await crawler.run([{ url: "https://www.pilulka.sk/akcie-a-zlavy", label: Labels.CATEGORY }]);
-  } else {
+  // Czech republic has all products in sitemap, Slovakia too (except Black Friday); `urls` limits a run to the given pages
+  if ((country === Country.CZ || type === ActorType.Full) && !urls?.length) {
+    const sitemapUrls =
+      country === Country.CZ
+        ? ["https://www.pilulka.cz/sitemaps/products-0.xml", "https://www.pilulka.cz/sitemaps/products-1.xml"]
+        : ["https://www.pilulka.sk/sitemaps/products-0.xml"];
     let productUrls = [];
     for (let attempt = 1; attempt <= 5 && !productUrls.length; attempt++) {
       // Sitemap.load returns an empty list instead of throwing when a download stalls
-      const sitemap = await Sitemap.load(productSitemaps[country], await proxyConfiguration?.newUrl());
+      const sitemap = await Sitemap.load(sitemapUrls, await proxyConfiguration?.newUrl());
       productUrls = sitemap.urls.filter(isProductUrl);
       log.info(`Sitemap attempt ${attempt}: ${productUrls.length} product urls`);
     }
@@ -221,6 +265,9 @@ async function main() {
       throw new Error("Sitemap gave no product urls after 5 attempts");
     }
     await crawler.run(productUrls.map(url => ({ url, label: Labels.PRODUCT_DETAIL })));
+  } else {
+    // Slovak Black Friday listing or the given `urls`
+    await crawler.run(initialRequests(country, type, urls));
   }
 
   if (!Object.keys(processedIds).length) {
