@@ -3,7 +3,8 @@
 /** @enum {string} */
 export const Labels = {
   CATEGORY: "category",
-  PRODUCT_DETAIL: "productDetail"
+  PRODUCT_DETAIL: "productDetail",
+  INITIAL_CATEGORIES: "initialCategories"
 };
 
 /**
