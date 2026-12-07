@@ -81,8 +81,9 @@ export class Tchibo extends AsyncShop {
     setInterval(async () => {
       if (location.href === href) return;
       href = location.href;
-      // The URL changes before the buy box shows the new article's price.
-      await waitForHydration("#pdp-buybox");
+      // The URL changes before the buy box shows the new article's price. Listings change the URL
+      // too (filters, paging) but have no buy box: don't wait up to maxWaitMs for one there.
+      if (document.querySelector("#pdp-buybox")) await waitForHydration("#pdp-buybox");
       update();
     }, URL_CHECK_MS);
 
