@@ -207,6 +207,8 @@ async function main() {
 
   if (urls?.length) {
     await crawler.run(urlRequests(urls));
+  } else if (country === Country.SK && type === ActorType.BlackFriday) {
+    await crawler.run([{ url: "https://www.pilulka.sk/akcie-a-zlavy", label: Labels.CATEGORY }]);
   } else {
     let productUrls = [];
     for (let attempt = 1; attempt <= 5 && !productUrls.length; attempt++) {
