@@ -41,6 +41,7 @@ test("leaflet and reviews tabs are not product pages", t => {
   t.true(isProductUrl("https://www.pilulka.cz/product/1001659315"));
   t.false(isProductUrl("https://www.pilulka.cz/gymbeam-omega-3-6-9-unflavored-60-kaps/pribalovy-letak"));
   t.false(isProductUrl("https://www.pilulka.cz/product/1001659315/recenze-zkusenosti"));
+  t.false(isProductUrl("https://www.pilulka.sk/prostalex-60-cps-prostata/recenzie-skusenosti"));
 });
 
 test("plain urls are product pages, request objects keep their label", t => {

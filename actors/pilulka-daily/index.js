@@ -3,8 +3,7 @@
 /** @enum {string} */
 export const Labels = {
   CATEGORY: "category",
-  PRODUCT_DETAIL: "productDetail",
-  INITIAL_CATEGORIES: "initialCategories"
+  PRODUCT_DETAIL: "productDetail"
 };
 
 /**
@@ -18,8 +17,8 @@ export function urlRequests(urls) {
   return urls.map(url => (typeof url === "string" ? { url, label: Labels.PRODUCT_DETAIL } : url));
 }
 
-// The sitemap lists each product three times: the product page plus its leaflet and reviews tabs.
-const PRODUCT_TAB = /\/(pribalovy-letak|recenze-zkusenosti)\/?$/;
+// The sitemap lists each product three times: the product page plus its leaflet and reviews tabs (CZ and SK).
+const PRODUCT_TAB = /\/(pribalovy-letak|recenze-zkusenosti|recenzie-skusenosti)\/?$/;
 
 /**
  * @param {string} url
