@@ -90,7 +90,7 @@ const APPLE_FIRST_DOWNLOADS = new Set(["1", "1F", "1T", "F1"]);
  * @param {string} applePK
  * @param {"YEARLY" | "MONTHLY"} frequency
  * @param {string} reportDate "2025" or "2026-11"
- * @returns {Promise<number>}
+ * @returns {Promise<number | null>} null when Apple has no report for that period
  */
 async function appleFirstDownloads(applePK, frequency, reportDate) {
   const params = new URLSearchParams({
@@ -103,6 +103,7 @@ async function appleFirstDownloads(applePK, frequency, reportDate) {
   const response = await fetch(`https://api.appstoreconnect.apple.com/v1/salesReports?${params}`, {
     headers: { Authorization: `Bearer ${createAppleJWT(applePK)}` }
   });
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`App Store Connect ${response.status} ${reportDate}: ${await response.text()}`);
 
   const text = await response
@@ -123,15 +124,50 @@ async function appleFirstDownloads(applePK, frequency, reportDate) {
 async function appleDownloadsSince2019(applePK) {
   const now = new Date();
   const thisYear = now.getFullYear();
+  // Apple publishes last month's and last year's reports some days later, wait for them before failing
+  const isEarlyInMonth = now.getDate() <= 10;
+
+  const missing = [];
   let downloads = 0;
   for (let year = 2019; year < thisYear; year++) {
-    downloads += await appleFirstDownloads(applePK, "YEARLY", String(year));
+    const yearly = await appleFirstDownloads(applePK, "YEARLY", String(year));
+    if (yearly !== null) {
+      downloads += yearly;
+    } else if (year === thisYear - 1 && isEarlyInMonth) {
+      downloads += await appleMonthlyDownloads(applePK, year, 12, missing);
+    } else {
+      missing.push(String(year));
+    }
   }
-  for (let month = 1; month <= now.getMonth(); month++) {
-    downloads += await appleFirstDownloads(applePK, "MONTHLY", `${thisYear}-${String(month).padStart(2, "0")}`);
+  downloads += await appleMonthlyDownloads(applePK, thisYear, now.getMonth(), missing);
+
+  // Only the newest month may be missing, and only in the first days of the month
+  const newestMonth = now.getMonth() ? `${thisYear}-${String(now.getMonth()).padStart(2, "0")}` : `${thisYear - 1}-12`;
+  if (missing.length === 1 && missing[0] === newestMonth && isEarlyInMonth) {
+    log.warning(`Apple: the ${newestMonth} sales report is not ready yet, counting without it`);
+  } else if (missing.length) {
+    throw new Error(`Apple: no sales report for ${missing.join(", ")}`);
   }
   if (!downloads) throw new Error("Apple: no first-time downloads found in the sales reports");
   log.info(`Apple: ${downloads} first-time downloads since 2019`);
+  return downloads;
+}
+
+/**
+ * @param {string} applePK
+ * @param {number} year
+ * @param {number} months how many months from January
+ * @param {string[]} missing collects the months without a report
+ * @returns {Promise<number>}
+ */
+async function appleMonthlyDownloads(applePK, year, months, missing) {
+  let downloads = 0;
+  for (let month = 1; month <= months; month++) {
+    const reportDate = `${year}-${String(month).padStart(2, "0")}`;
+    const monthly = await appleFirstDownloads(applePK, "MONTHLY", reportDate);
+    if (monthly === null) missing.push(reportDate);
+    else downloads += monthly;
+  }
   return downloads;
 }
 
