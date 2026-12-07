@@ -17,3 +17,8 @@ is passed on as it is.
 "Black Friday" badge on their page, whether they are discounted or not. The result goes to the `pilulka_<country>_bf`
 table. The `/black-friday` listing is not used: it also lists products without the badge and its pagination repeats
 products, so some badged products are missing from it.
+
+## Proxy
+
+pilulka.cz answers non-Czech IPs with a Cloudflare challenge (403). Use the default `CZECH_LUMINATI` group, or
+`{ "proxyGroups": ["RESIDENTIAL"], "proxyCountry": "CZ" }`. Datacenter groups like `GERMANY` get 0 products.

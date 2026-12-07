@@ -212,6 +212,7 @@ async function main() {
     development,
     debug,
     proxyGroups,
+    proxyCountry,
     country = Country.CZ,
     maxRequestRetries = 4,
     type = ActorType.Full,
@@ -232,6 +233,7 @@ async function main() {
 
   const proxyConfiguration = await Actor.createProxyConfiguration({
     groups: proxyGroups,
+    countryCode: proxyCountry,
     useApifyProxy: !development
   });
 
