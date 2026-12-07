@@ -1,4 +1,4 @@
-import { cleanPrice, registerShop } from "../helpers.mjs";
+import { cleanPrice, registerShop, waitForHydration } from "../helpers.mjs";
 import { AsyncShop } from "./shop.mjs";
 
 // Price history is kept per article (colour, size), the `article_id` of the URL. Picking a variant
@@ -16,9 +16,13 @@ function articleUrl() {
 
 // `.crosschannel` is only the loading spinner of the "reserve in store" panel: it is replaced by
 // `.crosschannelpanel` once store availability loads. Coming from a listing or search, that is often
-// done before the content script runs, so anchor on the wrapper that stays (#3726).
-const wrapperSelector = ".crosschannel-wrapper-new";
+// done before the content script runs, so anchor on the wrapper that stays (#3726). The wrapper is
+// `crosschannel-wrapper-new` today; match the prefix so dropping the `-new` doesn't bring the race back.
+const wrapperSelector = '[class*="crosschannel-wrapper"]';
 const loaderSelector = ".crosschannel";
+
+// How often to look for a variant switch, see `scheduleRendering`. A URL comparison, not a delay.
+const URL_CHECK_MS = 250;
 
 export class Tchibo extends AsyncShop {
   get injectionPoint() {
@@ -27,6 +31,62 @@ export class Tchibo extends AsyncShop {
 
   get waitForSelector() {
     return `${wrapperSelector}, ${loaderSelector}`;
+  }
+
+  // AsyncShop rescrapes only on childList mutations. Picking a size or colour swaps `article_id` with
+  // history.replaceState and, for sizes, changes nothing but attributes, so the chart stayed on the
+  // previous article. Also watch the URL, and once the buy box has settled, scrape the new article.
+  async scheduleRendering({ render, cleanup, fetchData, isRendered }) {
+    const update = async () => {
+      if (location.href !== this.lastHref) {
+        this.loaded = false;
+        this.lastHref = location.href;
+        this.lastData = null;
+      } else if (this.loaded && !isRendered() && this.lastData) {
+        // Vue replaced the subtree our chart was in; same article, so re-render without fetching.
+        this.loaded = render(true, this.lastData);
+        return;
+      }
+      if (this.loaded || this.loading) return;
+      if (!document.querySelector(this.waitForSelector)) {
+        cleanup();
+        return;
+      }
+      const href = location.href;
+      this.loading = true;
+      try {
+        const info = await this.scrape();
+        if (!info) return;
+        const data = await fetchData(info);
+        if (location.href !== href) {
+          // Another variant was picked meanwhile; its update may have bailed on `loading`.
+          setTimeout(update, 0);
+          return;
+        }
+        if (!data) {
+          cleanup();
+          return;
+        }
+        this.loaded = render(!this.firstLoad, data);
+        this.firstLoad = false;
+        this.lastData = data;
+      } finally {
+        this.loading = false;
+      }
+    };
+
+    new MutationObserver(update).observe(document.body, { childList: true, subtree: true });
+
+    let href = location.href;
+    setInterval(async () => {
+      if (location.href === href) return;
+      href = location.href;
+      // The URL changes before the buy box shows the new article's price.
+      await waitForHydration("#pdp-buybox");
+      update();
+    }, URL_CHECK_MS);
+
+    await update();
   }
 
   async scrape() {
