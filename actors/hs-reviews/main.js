@@ -103,11 +103,6 @@ async function appleFirstDownloads(applePK, frequency, reportDate) {
   const response = await fetch(`https://api.appstoreconnect.apple.com/v1/salesReports?${params}`, {
     headers: { Authorization: `Bearer ${createAppleJWT(applePK)}` }
   });
-  // Apple answers 404 for a period without sales or a report it has not finished yet
-  if (response.status === 404) {
-    log.warning(`Apple: no ${frequency} sales report for ${reportDate}`);
-    return 0;
-  }
   if (!response.ok) throw new Error(`App Store Connect ${response.status} ${reportDate}: ${await response.text()}`);
 
   const text = await response
@@ -184,6 +179,7 @@ function appleReviews(documents) {
       return value;
     });
   }
+  if (!reviews.size) throw new Error("Apple: no reviews found");
   return Array.from(reviews.values()).map(appleReview);
 }
 
@@ -246,9 +242,9 @@ function parseCount(text) {
  */
 function googleStats(html, url) {
   // Google serves two page variants: "40,000 users" and "40K</span> users"
-  const downloads = html.match(/([\d,.]+K?)\+?(?:\s|<[^>]*>)*users/)?.[1];
-  const reviews = html.match(/([\d,.]+K?) ratings/)?.[1];
-  const average = html.match(/Average rating ([\d.]+) out of 5/)?.[1];
+  const downloads = parseCount(html.match(/([\d,.]+K?)\+?(?:\s|<[^>]*>)*users/)?.[1] ?? "");
+  const reviews = parseCount(html.match(/([\d,.]+K?) ratings/)?.[1] ?? "");
+  const average = Number(html.match(/Average rating ([\d.]+) out of 5/)?.[1]);
   if (!downloads || !reviews || !average) throw new Error(`Chrome Web Store: users or ratings not found on ${url}`);
   return [
     {
@@ -260,7 +256,7 @@ function googleStats(html, url) {
         "name": "Chrome Web Store",
         "url": "https://chrome.google.com/webstore/detail/hl%C3%ADda%C4%8D-shop%C5%AF/plmlonggbfebcjelncogcnclagkmkikk"
       },
-      "userInteractionCount": parseCount(downloads),
+      "userInteractionCount": downloads,
       "subjectOf": {
         "@type": "WebApplication",
         "url": "https://www.hlidacshopu.cz/"
@@ -275,8 +271,8 @@ function googleStats(html, url) {
         "name": "Chrome Web Store",
         "url": "https://chrome.google.com/webstore/detail/hl%C3%ADda%C4%8D-shop%C5%AF/plmlonggbfebcjelncogcnclagkmkikk"
       },
-      "userInteractionCount": parseCount(reviews),
-      "ratingValue": Number(average),
+      "userInteractionCount": reviews,
+      "ratingValue": average,
       "subjectOf": {
         "@type": "WebApplication",
         "url": "https://www.hlidacshopu.cz/"
@@ -365,6 +361,7 @@ function firefoxReview(result) {
  * @returns {UserReview[]}
  */
 function firefoxReviews(json) {
+  if (!json.results?.length) throw new Error("Firefox: no reviews found");
   return json.results.map(firefoxReview);
 }
 
@@ -495,6 +492,7 @@ function createRequestHandler() {
           for (const review of googleReviews(await response.text())) byId.set(review["@id"], review);
         }
         const result = Array.from(byId.values());
+        if (!result.length) throw new Error("Chrome Web Store: no reviews found");
         await Dataset.pushData(result);
         reviews.push(...result);
         break;
@@ -576,31 +574,15 @@ async function main() {
     throw new Error(`${failures.length} source(s) failed, nothing uploaded:\n${failures.join("\n")}`);
   }
 
-  // Apple downloads only need the key, so the rest still uploads and the run fails at the end
-  if (applePK) {
-    try {
-      const appleDownloads = appleDownloadsCounter("2019 - now", await appleDownloadsSince2019(applePK));
-      await Dataset.pushData(appleDownloads);
-      stats.push(appleDownloads);
-    } catch (err) {
-      log.error(err.message);
-      failures.push(`Apple downloads: ${err.message}`);
-    }
-  } else {
-    log.warning("applePK not set, skipping Apple downloads");
-  }
-
-  // An empty list would overwrite good data and the website would show 0
-  if (!reviews.length) throw new Error("Refusing to upload empty reviews");
+  if (!applePK) throw new Error("applePK not set, nothing uploaded");
+  const appleDownloads = appleDownloadsCounter("2019 - now", await appleDownloadsSince2019(applePK));
+  await Dataset.pushData(appleDownloads);
+  stats.push(appleDownloads);
 
   await saveData({
     reviews,
     stats
   });
-
-  if (failures.length) {
-    throw new Error(`Uploaded, but ${failures.join("\n")}`);
-  }
 }
 
 await Actor.main(main);
