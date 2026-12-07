@@ -237,11 +237,6 @@ async function main() {
     useApifyProxy: !development
   });
 
-  const sitemap = await Sitemap.load([
-    "https://www.pilulka.cz/sitemaps/products-0.xml",
-    "https://www.pilulka.cz/sitemaps/products-1.xml"
-  ]);
-
   const crawler = new HttpCrawler({
     proxyConfiguration,
     maxRequestsPerMinute: 300,
@@ -257,7 +252,20 @@ async function main() {
 
   // Czech republic has all products in sitemap; `urls` limits a run to the given pages
   if (country === Country.CZ && !urls?.length) {
-    await crawler.run(sitemap.urls.filter(isProductUrl).map(url => ({ url, label: Labels.PRODUCT_DETAIL })));
+    let productUrls = [];
+    for (let attempt = 1; attempt <= 5 && !productUrls.length; attempt++) {
+      // Sitemap.load returns an empty list instead of throwing when a download stalls
+      const sitemap = await Sitemap.load(
+        ["https://www.pilulka.cz/sitemaps/products-0.xml", "https://www.pilulka.cz/sitemaps/products-1.xml"],
+        await proxyConfiguration?.newUrl()
+      );
+      productUrls = sitemap.urls.filter(isProductUrl);
+      log.info(`Sitemap attempt ${attempt}: ${productUrls.length} product urls`);
+    }
+    if (!productUrls.length) {
+      throw new Error("Sitemap gave no product urls after 5 attempts");
+    }
+    await crawler.run(productUrls.map(url => ({ url, label: Labels.PRODUCT_DETAIL })));
   } else {
     // Slovakia does not
     await crawler.run(initialRequests(country, type, urls));
