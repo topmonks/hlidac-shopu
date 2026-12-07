@@ -301,13 +301,15 @@ function parseCount(text) {
 
 /**
  * @param {string} html
+ * @param {string} url final URL after redirects, for the error message
  * @returns {InteractionCounter[]}
  */
-function googleStats(html) {
-  const downloads = html.match(/([\d,]+)\+? users/)?.[1];
+function googleStats(html, url) {
+  // Google serves two page variants: "40,000 users" and "40K</span> users"
+  const downloads = html.match(/([\d,.]+K?)\+?(?:\s|<[^>]*>)*users/)?.[1];
   const reviews = html.match(/([\d,.]+K?) ratings/)?.[1];
   const average = html.match(/Average rating ([\d.]+) out of 5/)?.[1];
-  if (!downloads || !reviews || !average) throw new Error("Chrome Web Store: users or ratings not found");
+  if (!downloads || !reviews || !average) throw new Error(`Chrome Web Store: users or ratings not found on ${url}`);
   return [
     {
       "@context": "https://schema.org",
@@ -481,6 +483,16 @@ async function saveData({ reviews, stats }) {
   log.info("CloudFront: done");
 }
 
+/**
+ * @param {string} url
+ * @param {RequestInit=} init
+ */
+async function fetchOk(url, init) {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText} ${response.url}`);
+  return response;
+}
+
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
@@ -492,7 +504,7 @@ const GOOGLE_REVIEWS = "Google Reviews";
 
 const requests = new Map([
   [APPLE, "https://apps.apple.com/cz/app/hl%C3%ADda%C4%8D-shop%C5%AF/id1488295734?l=cs"],
-  [GOOGLE, "https://chromewebstore.google.com/detail/plmlonggbfebcjelncogcnclagkmkikk?hl=en"],
+  [GOOGLE, "https://chromewebstore.google.com/detail/plmlonggbfebcjelncogcnclagkmkikk?hl=en&ucbcb=1"],
   [GOOGLE_REVIEWS, "https://chromewebstore.google.com/detail/plmlonggbfebcjelncogcnclagkmkikk/reviews?ucbcb=1"],
   [FIREFOX, "https://addons.mozilla.org/api/v5/addons/addon/1013407/"],
   [FIREFOX_REVIEWS, "https://addons.mozilla.org/api/v4/ratings/rating/?addon=1013407"]
@@ -512,7 +524,7 @@ function createRequestHandler() {
         // Without "platform" Apple serves only the iPhone view, which misses most Mac ratings
         const documents = [];
         for (const platform of ["mac", "iphone"]) {
-          const response = await fetch(`${request.url}&platform=${platform}`);
+          const response = await fetchOk(`${request.url}&platform=${platform}`);
           documents.push(parseHTML(await response.text()).document);
         }
         const result = appleStats(documents);
@@ -525,10 +537,10 @@ function createRequestHandler() {
         break;
       }
       case GOOGLE: {
-        const response = await fetch(request.url, {
+        const response = await fetchOk(request.url, {
           headers: { "User-Agent": BROWSER_USER_AGENT, "Accept-Language": "en-US" }
         });
-        const result = googleStats(await response.text());
+        const result = googleStats(await response.text(), response.url);
         await Dataset.pushData(result);
         stats.push(...result);
         break;
@@ -537,7 +549,7 @@ function createRequestHandler() {
         // The store only lists reviews written in the page language, language-neutral ones repeat
         const byId = new Map();
         for (const lang of ["cs", "sk", "en"]) {
-          const response = await fetch(`${request.url}&hl=${lang}`, {
+          const response = await fetchOk(`${request.url}&hl=${lang}`, {
             headers: { "User-Agent": BROWSER_USER_AGENT, "Accept-Language": lang }
           });
           for (const review of googleReviews(await response.text())) byId.set(review["@id"], review);
@@ -548,14 +560,14 @@ function createRequestHandler() {
         break;
       }
       case FIREFOX: {
-        const json = await fetch(request.url).then(r => r.json());
+        const json = await fetchOk(request.url).then(r => r.json());
         const result = firefoxStats(json);
         await Dataset.pushData(result);
         stats.push(...result);
         break;
       }
       case FIREFOX_REVIEWS: {
-        const json = await fetch(request.url).then(r => r.json());
+        const json = await fetchOk(request.url).then(r => r.json());
         if (json.next) {
           await requestQueue.addRequest({
             url: json.next,
