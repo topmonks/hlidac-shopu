@@ -26,6 +26,11 @@ export const rootSK = "https://www.pilulka.sk";
 
 export const rootWebUrl = country => (country === Country.CZ ? rootCZ : rootSK);
 
+const productSitemaps = {
+  [Country.CZ]: [`${rootCZ}/sitemaps/products-0.xml`, `${rootCZ}/sitemaps/products-1.xml`],
+  [Country.SK]: [`${rootSK}/sitemaps/products-0.xml`]
+};
+
 export function buildUrl(domain, link) {
   if (!link) return null;
   return new URL(link, domain).href;
@@ -248,16 +253,15 @@ async function main() {
     }
   });
 
-  // Czech republic has all products in sitemap, Slovakia too (except Black Friday); `urls` limits a run to the given pages
-  if ((country === Country.CZ || type === ActorType.Full) && !urls?.length) {
-    const sitemapUrls =
-      country === Country.CZ
-        ? ["https://www.pilulka.cz/sitemaps/products-0.xml", "https://www.pilulka.cz/sitemaps/products-1.xml"]
-        : ["https://www.pilulka.sk/sitemaps/products-0.xml"];
+  const isSlovakBlackFriday = country === Country.SK && type === ActorType.BlackFriday;
+  // `urls` limits a run to the given pages; the Slovak Black Friday run uses its sale listing
+  if (urls?.length || isSlovakBlackFriday) {
+    await crawler.run(initialRequests(country, type, urls));
+  } else {
     let productUrls = [];
     for (let attempt = 1; attempt <= 5 && !productUrls.length; attempt++) {
       // Sitemap.load returns an empty list instead of throwing when a download stalls
-      const sitemap = await Sitemap.load(sitemapUrls, await proxyConfiguration?.newUrl());
+      const sitemap = await Sitemap.load(productSitemaps[country], await proxyConfiguration?.newUrl());
       productUrls = sitemap.urls.filter(isProductUrl);
       log.info(`Sitemap attempt ${attempt}: ${productUrls.length} product urls`);
     }
@@ -265,9 +269,6 @@ async function main() {
       throw new Error("Sitemap gave no product urls after 5 attempts");
     }
     await crawler.run(productUrls.map(url => ({ url, label: Labels.PRODUCT_DETAIL })));
-  } else {
-    // Slovak Black Friday listing or the given `urls`
-    await crawler.run(initialRequests(country, type, urls));
   }
 
   if (!Object.keys(processedIds).length) {
