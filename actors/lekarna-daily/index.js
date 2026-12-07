@@ -54,7 +54,7 @@ function extractItems(products) {
 }
 
 function handleStart(document) {
-  return document.querySelectorAll("nav.items-center > ul > li > span > a").map(cat => ({
+  return document.querySelectorAll('a[data-test="navigation-first-level-link"]').map(cat => ({
     url: cat.href,
     userData: { label: "PAGE" }
   }));
@@ -146,7 +146,7 @@ export async function main() {
   const {
     development = false,
     debug = false,
-    proxyGroups = ["CZECH_LUMINATI"],
+    proxyGroups = ["GERMANY"],
     type = ActorType.Full
   } = await getInput();
 
@@ -164,7 +164,7 @@ export async function main() {
 
   const proxyConfiguration = await Actor.createProxyConfiguration({
     groups: proxyGroups,
-    // Cloudflare answers 403 to datacenter IPs and to residential IPs from most countries
+    // Cloudflare challenges US IPs and the CZECH_LUMINATI pool, GERMANY passes (#3733)
     countryCode: proxyGroups.includes("RESIDENTIAL") ? "CZ" : undefined,
     useApifyProxy: !development
   });
