@@ -7,7 +7,7 @@
     "applePK": {
       "title": "Apple private key",
       "type": "string",
-      "description": "App Store Connect API private key (PEM) for the sales reports, needs the Sales role. Without it, Apple downloads are skipped.",
+      "description": "App Store Connect API private key (PEM) for the sales reports, needs the Sales role. Without it, the run fails.",
       "editor": "textarea",
       "isSecret": true
     }
