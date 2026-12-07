@@ -20,5 +20,5 @@ products, so some badged products are missing from it.
 
 ## Proxy
 
-pilulka.cz answers non-Czech IPs with a Cloudflare challenge (403). Use the default `CZECH_LUMINATI` group, or
-`{ "proxyGroups": ["RESIDENTIAL"], "proxyCountry": "CZ" }`. Datacenter groups like `GERMANY` get 0 products.
+pilulka.cz answers non-Czech IPs with a Cloudflare challenge (403). Use the default `CZECH_LUMINATI` group;
+datacenter groups like `GERMANY` get 0 products.
