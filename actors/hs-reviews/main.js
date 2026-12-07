@@ -81,123 +81,63 @@ function appleDownloadsCounter(period, downloads) {
   };
 }
 
+const APPLE_VENDOR_NUMBER = "85389739";
+// Product types of first-time downloads, the rest are updates (7, F7) and re-downloads (3, 3F, F3)
+const APPLE_FIRST_DOWNLOADS = new Set(["1", "1F", "1T", "F1"]);
+
 /**
+ * First-time downloads of the app in one Sales report.
  * @param {string} applePK
- * @param {string} url path or absolute URL
- * @param {RequestInit=} init
+ * @param {"YEARLY" | "MONTHLY"} frequency
+ * @param {string} reportDate "2025" or "2026-11"
+ * @returns {Promise<number>}
  */
-async function appStoreConnect(applePK, url, init) {
-  // A fresh token per call, reading a snapshot can take longer than one token lives
-  const response = await fetch(new URL(url, "https://api.appstoreconnect.apple.com"), {
-    ...init,
-    headers: { "Authorization": `Bearer ${createAppleJWT(applePK)}`, "Content-Type": "application/json" }
+async function appleFirstDownloads(applePK, frequency, reportDate) {
+  const params = new URLSearchParams({
+    "filter[frequency]": frequency,
+    "filter[reportDate]": reportDate,
+    "filter[reportSubType]": "SUMMARY",
+    "filter[reportType]": "SALES",
+    "filter[vendorNumber]": APPLE_VENDOR_NUMBER
   });
-  if (!response.ok) throw new Error(`App Store Connect ${response.status} ${url}: ${await response.text()}`);
-  return response.json();
-}
-
-/**
- * Reads all pages of an App Store Connect list endpoint.
- * @param {string} applePK
- * @param {string} url
- * @returns {Promise<Array>}
- */
-async function appStoreConnectList(applePK, url) {
-  const items = [];
-  let next = url;
-  while (next) {
-    const json = await appStoreConnect(applePK, next);
-    items.push(...json.data);
-    next = json.links?.next;
+  const response = await fetch(`https://api.appstoreconnect.apple.com/v1/salesReports?${params}`, {
+    headers: { Authorization: `Bearer ${createAppleJWT(applePK)}` }
+  });
+  // Apple answers 404 for a period without sales or a report it has not finished yet
+  if (response.status === 404) {
+    log.warning(`Apple: no ${frequency} sales report for ${reportDate}`);
+    return 0;
   }
-  return items;
+  if (!response.ok) throw new Error(`App Store Connect ${response.status} ${reportDate}: ${await response.text()}`);
+
+  const text = await response
+    .arrayBuffer()
+    .then(gunzip)
+    .then(x => x.toString());
+  const rows = csv.parse(text, { columns: true, delimiter: "\t" });
+  return rows
+    .filter(x => x["Apple Identifier"] === APPLE_APP_ID && APPLE_FIRST_DOWNLOADS.has(x["Product Type Identifier"]))
+    .reduce((acc, x) => acc + Number(x.Units), 0);
 }
 
 /**
- * Sums first-time downloads from the downloads report of one analytics report request.
- * @param {string} applePK
- * @param {string} requestId
- * @returns {Promise<{ downloads: number, processingDate: string } | null>} null while Apple is still preparing it
- */
-async function readAppleDownloadsReport(applePK, requestId) {
-  const reports = await appStoreConnectList(applePK, `/v1/analyticsReportRequests/${requestId}/reports`);
-  if (!reports.length) return null;
-  const report = reports.find(x => /downloads standard/i.test(x.attributes.name));
-  if (!report)
-    throw new Error(`Apple: downloads report not found in ${reports.map(x => x.attributes.name).join(", ")}`);
-
-  const instances = await appStoreConnectList(
-    applePK,
-    `/v1/analyticsReports/${report.id}/instances?filter[granularity]=DAILY`
-  );
-  if (!instances.length) return null;
-  log.info(`Apple: reading ${instances.length} daily instances of "${report.attributes.name}"`);
-
-  let downloads = 0;
-  for (const instance of instances) {
-    const segments = await appStoreConnectList(applePK, `/v1/analyticsReportInstances/${instance.id}/segments`);
-    for (const segment of segments) {
-      const text = await fetch(segment.attributes.url)
-        .then(r => r.arrayBuffer())
-        .then(gunzip)
-        .then(x => x.toString());
-      // Apple docs show .csv.gz files, but their other reports are tab separated
-      const delimiter = text.split("\n")[0].includes("\t") ? "\t" : ",";
-      const rows = csv.parse(text, { columns: true, delimiter });
-      if (rows.length && !("Download Type" in rows[0] && "Counts" in rows[0])) {
-        throw new Error(`Apple: unexpected downloads report columns ${Object.keys(rows[0]).join(", ")}`);
-      }
-      downloads += rows
-        .filter(x => x["Download Type"]?.toLowerCase() === "first-time download")
-        .reduce((acc, x) => acc + Number(x.Counts), 0);
-    }
-  }
-  const processingDate = instances
-    .map(x => x.attributes.processingDate)
-    .sort()
-    .at(-1);
-  return { downloads, processingDate };
-}
-
-/**
- * First-time downloads since 1/2024, the oldest data the Analytics Reports API has.
+ * First-time downloads since the app was released in 2019, up to the end of last month.
  * @param {string} applePK
  * @returns {Promise<number>}
  */
-async function appleDownloadsSince2024(applePK) {
-  const requests = await appStoreConnectList(applePK, `/v1/apps/${APPLE_APP_ID}/analyticsReportRequests`);
-  const snapshots = requests.filter(x => x.attributes.accessType === "ONE_TIME_SNAPSHOT");
-
-  let result = null;
-  // Assumes Apple lists requests oldest first, they have no creation date to sort by
-  for (const snapshot of snapshots.toReversed()) {
-    result = await readAppleDownloadsReport(applePK, snapshot.id);
-    if (result) break;
+async function appleDownloadsSince2019(applePK) {
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  let downloads = 0;
+  for (let year = 2019; year < thisYear; year++) {
+    downloads += await appleFirstDownloads(applePK, "YEARLY", String(year));
   }
-
-  // Snapshot reports are deleted after 35 days and Apple allows one snapshot per month
-  const ageInDays = result ? (Date.now() - Date.parse(result.processingDate)) / 86_400_000 : Infinity;
-  if (ageInDays > 30) {
-    try {
-      await appStoreConnect(applePK, "/v1/analyticsReportRequests", {
-        method: "POST",
-        body: JSON.stringify({
-          data: {
-            type: "analyticsReportRequests",
-            attributes: { accessType: "ONE_TIME_SNAPSHOT" },
-            relationships: { app: { data: { type: "apps", id: APPLE_APP_ID } } }
-          }
-        })
-      });
-      log.info("Apple: requested a new snapshot, Apple prepares it in 1-2 days");
-    } catch (err) {
-      log.warning(`Apple: could not request a new snapshot: ${err.message}`);
-    }
+  for (let month = 1; month <= now.getMonth(); month++) {
+    downloads += await appleFirstDownloads(applePK, "MONTHLY", `${thisYear}-${String(month).padStart(2, "0")}`);
   }
-
-  if (!result) throw new Error("Apple: no snapshot with downloads yet, Apple prepares a new one in 1-2 days");
-  log.info(`Apple: ${result.downloads} first-time downloads since 2024, processed ${result.processingDate}`);
-  return result.downloads;
+  if (!downloads) throw new Error("Apple: no first-time downloads found in the sales reports");
+  log.info(`Apple: ${downloads} first-time downloads since 2019`);
+  return downloads;
 }
 
 /**
@@ -639,7 +579,7 @@ async function main() {
   // Apple downloads only need the key, so the rest still uploads and the run fails at the end
   if (applePK) {
     try {
-      const appleDownloads = appleDownloadsCounter("2024 - now", await appleDownloadsSince2024(applePK));
+      const appleDownloads = appleDownloadsCounter("2019 - now", await appleDownloadsSince2019(applePK));
       await Dataset.pushData(appleDownloads);
       stats.push(appleDownloads);
     } catch (err) {
