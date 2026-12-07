@@ -14,15 +14,19 @@ function articleUrl() {
   return location.href;
 }
 
-export class Tchibo extends AsyncShop {
-  selector = ".crosschannel";
+// `.crosschannel` is only the loading spinner of the "reserve in store" panel: it is replaced by
+// `.crosschannelpanel` once store availability loads. Coming from a listing or search, that is often
+// done before the content script runs, so anchor on the wrapper that stays (#3726).
+const wrapperSelector = ".crosschannel-wrapper-new";
+const loaderSelector = ".crosschannel";
 
+export class Tchibo extends AsyncShop {
   get injectionPoint() {
-    return ["afterend", this.selector];
+    return document.querySelector(wrapperSelector) ? ["beforeend", wrapperSelector] : ["afterend", loaderSelector];
   }
 
   get waitForSelector() {
-    return this.selector;
+    return `${wrapperSelector}, ${loaderSelector}`;
   }
 
   async scrape() {
@@ -31,8 +35,16 @@ export class Tchibo extends AsyncShop {
     const url = articleUrl();
     const itemId = new URL(url).searchParams.get("article_id") ?? new URL(url).pathname.split("/").at(-2);
     const title = document.querySelector(".pdp-buybox__title").textContent.trim();
-    const currentPrice = cleanPrice("#pdp-buybox .tp-price-current .tp-price-number");
-    const originalPrice = cleanPrice("#pdp-buybox .pdp-price-display__lowest-price-note .tp-price-number");
+    // `ds-price` is Tchibo's current price markup (12/2026); `tp-price` the one before.
+    const currentPrice = cleanPrice(`
+      #pdp-buybox .pdp-price-display__price .ds-price-main .ds-price-number,
+      #pdp-buybox .tp-price-current .tp-price-number
+    `);
+    // The EU "lowest price in the last 30 days" note, shown only on discounted articles.
+    const originalPrice = cleanPrice(`
+      #pdp-buybox .pdp-price-display__lowest-price-note .ds-price-raw,
+      #pdp-buybox .pdp-price-display__lowest-price-note .tp-price-number
+    `);
     const imageUrl = document.querySelector(".tp-imagegallery-main-container img")?.src;
 
     return { itemId, title, currentPrice, originalPrice, imageUrl, url };
