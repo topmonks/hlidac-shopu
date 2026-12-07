@@ -1,5 +1,11 @@
 # Extension
 
+## 2.4.16
+* Fixed Alza.cz ignoring the coupon price ("Koupit s kódem") after Alza renamed the coupon row (#3735)
+* Fixed Tchibo.cz and Tchibo.sk not showing the chart when a product was opened from search results or a listing until the page was reloaded (#3726)
+* Fixed Tchibo.cz and Tchibo.sk keeping the chart of the previous colour or size after picking another one (#3726)
+* Fixed Tchibo.cz and Tchibo.sk not reading the price after Tchibo changed its price markup (#3726)
+
 ## 2.4.15
 * Fixed Mironet.cz not showing the price history chart after the product page stopped including the hidden product name field (#3684)
 
