@@ -76,9 +76,12 @@ function getDetailItemInfo() {
 
   const itemId = elem.dataset.id;
   const title = document.querySelector("h1").innerText.trim();
-  const couponPrice = cleanPrice(
-    ".promo-action-prices .promo-action-prices__row--type-discountcode .promo-action-prices__price"
-  );
+  // Alza renamed the coupon row modifier from `--type-discountcode` to `--type-discountcoupon`
+  // (12/2026); match both. Other rows, e.g. `--type-cashbackupto`, carry no product price.
+  const couponPrice = cleanPrice(`
+    .promo-action-prices .promo-action-prices__row--type-discountcoupon .promo-action-prices__price,
+    .promo-action-prices .promo-action-prices__row--type-discountcode .promo-action-prices__price
+  `);
   // `.ads-pb__original-price` is not always a former price: the instalment box next to the
   // main one shows "od 276,- měsíčně" with it, and a "Super cena" shows "Ušetříte 800,-".
   // Only the struck-through variant in the main price box is the crossed-out price.
