@@ -539,8 +539,6 @@ export function createCouponPricer({ companyId, executorId, stats }) {
       const shownPrices = [...shownByGroup.values()].flat();
       const best = shownPrices.length > 0 ? Math.min(...shownPrices) : null;
       if (best != null && best < product.basePrice) {
-        // A coupon discounts the displayed price, not the 30-day minimum (#3606).
-        product.originalPrice = product.basePrice;
         product.currentPrice = best;
         product.discounted = true;
         stats.inc("couponApplied");
