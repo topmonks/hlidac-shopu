@@ -63,26 +63,26 @@ function couponApi(t, { format = "categoryAutoDiscount", value = 4949 } = {}) {
   return createCouponPricer({ companyId: "fixture", executorId: "executor", stats: { inc() {}, add() {} } });
 }
 
-test.serial("extension: coupon originalPrice is the pre-coupon price, not the 30-day minimum (#3606)", async t => {
+test.serial("extension: coupon originalPrice is the 30-day minimum (#3736)", async t => {
   detailDocument(t);
   const product = await new Datart().scrape();
   t.is(product.itemId, "2001189");
   t.is(Number(product.currentPrice), 28041);
-  t.is(Number(product.originalPrice), 32990);
+  t.is(Number(product.originalPrice), 29213);
 });
 
-test.serial("actor: auto-voucher preserves the pre-coupon originalPrice (#3606)", async t => {
+test.serial("actor: auto-voucher keeps the 30-day minimum as originalPrice (#3736)", async t => {
   const priceProducts = couponApi(t);
   const products = extractItems(parseHTML(listingHtml).document, "https://www.datart.cz", "CZ");
   await priceProducts(products);
   t.is(products.length, 1);
   t.is(products[0].itemId, "2001189");
   t.is(products[0].currentPrice, 28041);
-  t.is(products[0].originalPrice, 32990);
+  t.is(products[0].originalPrice, 29213);
   t.true(products[0].discounted);
 });
 
-test.serial("extension: delayed Exponea coupon uses the displayed originalPrice too", async t => {
+test.serial("extension: delayed Exponea coupon keeps the 30-day minimum too", async t => {
   const document = detailDocument(t);
   document.querySelector(".discount-price-box").remove();
   const timer = setTimeout(() => {
@@ -94,20 +94,20 @@ test.serial("extension: delayed Exponea coupon uses the displayed originalPrice 
   t.teardown(() => clearTimeout(timer));
   const product = await new Datart().scrape();
   t.is(Number(product.currentPrice), 28041);
-  t.is(Number(product.originalPrice), 32990);
+  t.is(Number(product.originalPrice), 29213);
 });
 
-test.serial("actor: percentage campaign uses the pre-coupon originalPrice too", async t => {
+test.serial("actor: percentage campaign keeps the 30-day minimum too", async t => {
   const priceProducts = couponApi(t, { format: "categoryDiscount" });
   const products = extractItems(parseHTML(listingHtml).document, "https://www.datart.cz", "CZ");
   await priceProducts(products);
   t.is(products[0].currentPrice, 28041);
-  t.is(products[0].originalPrice, 32990);
+  t.is(products[0].originalPrice, 29213);
   t.true(products[0].discounted);
 });
 
 for (const reference of [null, 39990]) {
-  test.serial(`coupon originalPrice ignores a missing or higher 30-day reference (${reference})`, async t => {
+  test.serial(`coupon originalPrice falls back to the reference or displayed price (${reference})`, async t => {
     const document = detailDocument(t);
     const listing = parseHTML(listingHtml).document;
     if (reference === null) {
@@ -121,8 +121,8 @@ for (const reference of [null, 39990]) {
     const priceProducts = couponApi(t);
     const products = extractItems(listing, "https://www.datart.cz", "CZ");
     await priceProducts(products);
-    t.is(Number(extension.originalPrice), 32990);
-    t.is(products[0].originalPrice, 32990);
+    t.is(extension.originalPrice == null ? null : Number(extension.originalPrice), reference);
+    t.is(products[0].originalPrice, reference ?? 32990);
     t.is(Number(extension.currentPrice), 28041);
     t.is(products[0].currentPrice, 28041);
   });

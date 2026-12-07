@@ -58,20 +58,18 @@ export class Datart extends Shop {
     // wrapper, Datart keeps renaming its modifier variants (`--lessOrEqual`,
     // `--strike`, …) per discount type. The label text holds a "30 dní" digit run we
     // must skip — strip `.sr-only` and the tooltip before parsing. On coupon products
-    // it is a plain `.product-price-before-30` row instead.
+    // it is a plain `.product-price-before-30` row, or `.service-choice-box__price-30-value`
+    // when the page offers "with installation" (#3736).
     const refEl = elem.querySelector(".product-price-before .cut-price")?.cloneNode(true);
     refEl?.querySelectorAll(".sr-only, ufo-tooltip, .query-icon").forEach(n => n.remove());
-    const reference30El = elem.querySelector(".product-price-before-30 .product-price-before-30-price");
-    // A coupon discounts the displayed price, not the 30-day minimum (#3606).
-    // Keep the existing reference-price selection for products without a coupon.
-    const originalPrice =
-      currentPrice < displayedPrice
-        ? displayedPrice
-        : refEl
-          ? cleanPriceText(refEl.textContent)
-          : reference30El
-            ? cleanPriceText(reference30El.textContent)
-            : null;
+    const reference30El = elem.querySelector(
+      ".product-price-before-30 .product-price-before-30-price, .service-choice-box__price-30-value"
+    );
+    const originalPrice = refEl
+      ? cleanPriceText(refEl.textContent)
+      : reference30El
+        ? cleanPriceText(reference30El.textContent)
+        : null;
 
     const imageUrl = elem.querySelector("#lightgallery > .product-gallery-main div.item").dataset.src;
     return { itemId, title, currentPrice, originalPrice, imageUrl };
