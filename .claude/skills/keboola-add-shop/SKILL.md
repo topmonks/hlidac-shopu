@@ -1,6 +1,6 @@
 ---
 name: keboola-add-shop
-description: Add a new shop to the Hlídač shopů Keboola project (id 641) by cloning the lekarna_cz pipeline - transformations 01-07, S3 writers, sleep step and flow - then the manual steps (trigger, Google Sheet, shared transformations) and a check after the first run. Use when someone asks to add, onboard or connect a new shop/e-shop in Keboola.
+description: Add a new shop to the Hlídač shopů Keboola project (id 641) - create the raw table the Apify actor uploads into, clone the lekarna_cz pipeline (transformations 01-07, S3 writers, sleep step, flow), then the manual steps (trigger, Google Sheet, shared transformations) and a check after the first run. Use when someone asks to add, onboard or connect a new shop/e-shop in Keboola.
 ---
 
 # Add a new shop to Keboola
@@ -13,14 +13,14 @@ to `data.hlidacshopu.cz` for the extension and the web.
 The template shop is **lekarna_cz** (flow `489457375`). The script clones every enabled task of
 that flow, renaming `lekarna_cz` / `Lekarna_cz` / `lekarna.cz` / the raw table to the new shop.
 
-Scope: only Keboola. The actor must already exist and upload data. Changes to the actor, the
+Scope: only Keboola. The actor must already exist in the Apify console. Changes to the actor, the
 web or the extension are not part of this skill.
 
 ## Rules
 
 - Talk to the user the way their preferences say (Czech, simple words, no jargon).
 - **Never write to Keboola without the user's explicit yes.** Show what will change first.
-  This applies to `apply`, to the trigger and to every edit of a shared transformation.
+  This applies to `create-table`, `apply`, the trigger and every edit of a shared transformation.
 - Project 641, stack `https://connection.europe-west3.gcp.keboola.com`. In a Claude cloud session
   the proxy adds the Storage API token for that host, so `curl`/the script need no real key.
   Elsewhere set `KBC_TOKEN`. The Keboola MCP connector may point to a different stack; if its
@@ -43,19 +43,42 @@ Ask for (or find in the actor's code) three values and confirm them with the use
 Find the raw table: `grep -rn uploadToKeboola actors/<actor>/`. The raw table can differ from
 the pipeline id (e.g. `kosik` → pipeline `kosik_cz`).
 
-### 2. Check the raw data
+### 2. Create the raw table for the actor's uploads
+
+The actor (run from the Apify console) can only upload once `in.c-black-friday.<raw_table>`
+exists. The table starts with a single column `itemId` (template:
+`assets/raw_table_header.csv`, no primary key); the uploader adds the remaining columns on
+the first upload.
+
+Show the user the table name and ask before creating it:
+
+```bash
+python3 -I .claude/skills/keboola-add-shop/scripts/clone_shop.py create-table --raw-table <raw_table> --dry-run
+python3 -I .claude/skills/keboola-add-shop/scripts/clone_shop.py create-table --raw-table <raw_table>
+```
+
+- `EXISTS`: the table is already there, go on.
+- If the API refuses (401/403 or another error), give the user the manual steps: Keboola →
+  Storage → bucket `in.c-black-friday` → Create table → upload `assets/raw_table_header.csv`
+  (send them the file), table name `<raw_table>`, no primary key.
+
+Then tell the user to run the actor once from the Apify console with upload on, and wait for
+the run to finish before step 3.
+
+### 3. Check the raw data
 
 ```bash
 python3 -I .claude/skills/keboola-add-shop/scripts/clone_shop.py check --raw-table <raw_table>
 ```
 
-- `MISSING`: the actor has never uploaded. Stop and tell the user to run the actor once with
-  upload enabled.
+- `MISSING`: the table does not exist, go back to step 2.
+- Only the `itemId` column, or 0 rows: the actor has not uploaded yet. Stop and ask the user to
+  run it from the Apify console and wait for it to finish.
 - Missing required columns: stop, the transformations would fail. Show which ones.
 - Also look at the `shopOrigin` value in the data and check it matches `--origin`
   (Keboola MCP `query_data`, or a data preview in the UI).
 
-### 3. Build the plan and show it
+### 4. Build the plan and show it
 
 ```bash
 python3 -I .claude/skills/keboola-add-shop/scripts/clone_shop.py plan \
@@ -67,7 +90,7 @@ writers, the sleep step, the flow). It refuses when a config with the same name 
 a template name stayed somewhere in the new config. Summarise the list for the user in plain
 words and ask: create it?
 
-### 4. Create the configs (after a yes)
+### 5. Create the configs (after a yes)
 
 ```bash
 python3 -I .claude/skills/keboola-add-shop/scripts/clone_shop.py apply --plan <scratchpad>/plan-<shop>
@@ -83,7 +106,7 @@ Notes on what the clone keeps:
   copy works.
 - Output buckets `out.c-<shop>` and `out.c-<shop>_07_audit_dashboard` are created by the first run.
 
-### 5. Manual steps in the Keboola UI
+### 6. Manual steps in the Keboola UI
 
 The token cannot set these up, so give the user exact click-by-click steps and links (use the
 flow link from `result.json`):
@@ -95,7 +118,7 @@ flow link from `result.json`):
    `out.c-<shop>.<shop>_dashboard`, `_false_discounts`, `_incr_origPrice`, then add it to the
    flow as the last phase. It needs the user's Google login.
 
-### 6. Register the shop in shared transformations
+### 7. Register the shop in shared transformations
 
 These transformations list every shop by name. For each one: read the config, find the
 lekarna_cz parts (input mapping + the SQL `union all` block or list entry), prepare the same
@@ -114,7 +137,7 @@ whether to add the shop when Black Friday is coming.
 
 Do these after the first successful run, so the input tables exist.
 
-### 7. Check after the first run
+### 8. Check after the first run
 
 The token cannot start jobs: the flow starts from the trigger after the next actor upload,
 or the user clicks Run in the UI. Then check:

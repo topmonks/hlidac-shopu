@@ -2,7 +2,8 @@
 """Clone the Keboola pipeline of a template shop (default: lekarna_cz) for a new shop.
 
 Commands:
-  check  --raw-table T                    verify the raw input table exists and looks right
+  create-table --raw-table T [--dry-run]  create the empty raw table the actor uploads into
+  check  --raw-table T                   verify the raw input table exists and looks right
   plan   --shop S --raw-table T --origin O --out DIR
                                           build every config to create, write them to DIR for review
   apply  --plan DIR                       create the configs from DIR in Keboola (writes DIR/result.json)
@@ -88,6 +89,43 @@ def make_replacer(shop, raw_table, origin):
 
 def leftovers(text):
     return sorted(set(m.group(0) for m in re.finditer(r"[\w.\-]*lekarna[\w.\-]*", text, re.I)))
+
+
+# ---------------------------------------------------------------- create-table
+
+HEADER_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "raw_table_header.csv")
+
+
+def table_exists(table_id):
+    req = urllib.request.Request(f"{API}/v2/storage/tables/{table_id}", headers={"X-StorageApi-Token": TOKEN})
+    try:
+        with urllib.request.urlopen(req):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def cmd_create_table(args):
+    """Create the empty raw table the uploader writes into. The uploader adds the other columns."""
+    if not re.fullmatch(r"[a-z0-9_]+", args.raw_table):
+        sys.exit(f"--raw-table must be lowercase letters, digits and _, got {args.raw_table!r}")
+    table_id = f"{RAW_BUCKET}.{args.raw_table}"
+    if table_exists(table_id):
+        print(f"EXISTS: {table_id} already exists, nothing to do.")
+        return 0
+    with open(HEADER_CSV) as f:
+        header = f.read().strip()
+    if args.dry_run:
+        print(f"Would create {table_id} with header {header} (no primary key).")
+        return 0
+    request("POST", f"/v2/storage/buckets/{RAW_BUCKET}/tables", {"name": args.raw_table, "dataString": header + "\n"})
+    if not table_exists(table_id):
+        sys.exit(f"Create call returned, but {table_id} is not visible. Check the job queue in Keboola.")
+    print(f"CREATED: {table_id}")
+    print(f"{API}/admin/projects/{PROJECT_ID}/storage/{RAW_BUCKET}/table/{args.raw_table}")
+    return 0
 
 
 # ---------------------------------------------------------------- check
@@ -282,6 +320,9 @@ def cmd_apply(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    ct = sub.add_parser("create-table")
+    ct.add_argument("--raw-table", required=True, help="table name in in.c-black-friday, e.g. newshop_cz")
+    ct.add_argument("--dry-run", action="store_true", help="only print what would be created")
     c = sub.add_parser("check")
     c.add_argument("--raw-table", required=True, help="table name in in.c-black-friday, e.g. newshop_cz")
     pl = sub.add_parser("plan")
@@ -292,7 +333,8 @@ def main():
     a = sub.add_parser("apply")
     a.add_argument("--plan", required=True, help="directory with plan.json from the plan command")
     args = p.parse_args()
-    sys.exit({"check": cmd_check, "plan": cmd_plan, "apply": cmd_apply}[args.cmd](args))
+    commands = {"create-table": cmd_create_table, "check": cmd_check, "plan": cmd_plan, "apply": cmd_apply}
+    sys.exit(commands[args.cmd](args))
 
 
 if __name__ == "__main__":
