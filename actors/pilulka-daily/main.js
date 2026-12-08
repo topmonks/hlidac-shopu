@@ -227,6 +227,10 @@ async function main() {
     log.setLevel(LogLevel.DEBUG);
   }
 
+  if (country === Country.SK && type === ActorType.BlackFriday) {
+    await Actor.fail("Black Friday for SK is not implemented");
+  }
+
   const processedIds = await useState("processedIds");
   const stats = await withPersistedStats({
     items: 0,
@@ -253,9 +257,8 @@ async function main() {
     }
   });
 
-  const isSlovakBlackFriday = country === Country.SK && type === ActorType.BlackFriday;
-  // `urls` limits a run to the given pages; the Slovak Black Friday run uses its sale listing
-  if (urls?.length || isSlovakBlackFriday) {
+  // `urls` limits a run to the given pages
+  if (urls?.length) {
     await crawler.run(initialRequests(country, type, urls));
   } else {
     let productUrls = [];
