@@ -143,12 +143,13 @@ export async function main() {
 
   const processedIds = await useState("processedIds", {});
 
+  // getInput defaults proxyGroups to CZECH_LUMINATI, which Cloudflare blocks; GERMANY passes (#3733)
   const {
     development = false,
     debug = false,
-    proxyGroups = ["GERMANY"],
+    proxyGroups,
     type = ActorType.Full
-  } = await getInput();
+  } = await getInput({ proxyGroups: ["GERMANY"] });
 
   const stats = await withPersistedStats({
     urls: 0,
@@ -164,7 +165,6 @@ export async function main() {
 
   const proxyConfiguration = await Actor.createProxyConfiguration({
     groups: proxyGroups,
-    // Cloudflare challenges US IPs and the CZECH_LUMINATI pool, GERMANY passes (#3733)
     countryCode: proxyGroups.includes("RESIDENTIAL") ? "CZ" : undefined,
     useApifyProxy: !development
   });
