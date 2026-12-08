@@ -208,7 +208,7 @@ export async function main() {
               processedIds
             });
             stats.add("items", newProductsCount);
-            log.info(`Found ${newProductsCount} unique products on ${request.url}`);
+            log.info(`Found ${newProductsCount} new of ${products.length} products on ${request.url}`);
           }
           break;
         case "PAGI_PAGE":
@@ -220,7 +220,7 @@ export async function main() {
               processedIds
             });
             stats.add("items", newProductsCount);
-            log.info(`Found ${newProductsCount} unique products on ${request.url}`);
+            log.info(`Found ${newProductsCount} new of ${products.length} products on ${request.url}`);
           }
           break;
         case "SUB_CATEGORY":
