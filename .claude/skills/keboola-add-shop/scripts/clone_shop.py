@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""Clone the Keboola pipeline of a template shop (default: lekarna_cz) for a new shop.
+"""Clone Keboola configs of a template shop for a new shop in the Hlidac shopu project (641).
+
+Two templates:
+  main  lekarna_cz pipeline (flow 489457375): transformations 01-07, S3 writers, sleep, flow.
+        Used for every shop. Input is in.c-black-friday.<raw_table>.
+  feed  Alza_cz_FEED (flow 489457695): HTTP extractor -> <shop>_feed_raw,
+        transformation 00_feed -> in.c-black-friday.<shop>_feed, feed flow.
+        Only for shops whose data come from a product feed instead of an Apify actor.
 
 Commands:
-  create-table --raw-table T [--dry-run]  create the empty raw table the actor uploads into
-  check  --raw-table T                   verify the raw input table exists and looks right
-  plan   --shop S --raw-table T --origin O --out DIR
-                                          build every config to create, write them to DIR for review
-  apply  --plan DIR                       create the configs from DIR in Keboola (writes DIR/result.json)
+  create-table --raw-table T [--dry-run]   create the empty raw table an Apify actor uploads into
+  check        --raw-table T               verify the raw input table exists and looks right
+  plan         --shop S --raw-table T --origin O --out DIR
+                                           plan the main pipeline (writes DIR/plan.json)
+  plan-feed    --shop S --origin O --base-url URL --endpoint E [--endpoint E ...] --out DIR
+                                           plan the feed part (writes DIR/plan.json)
+  apply        --plan DIR                  create everything in DIR/plan.json (writes DIR/result.json)
 
 Only the Python standard library is used. Auth: header X-StorageApi-Token from $KBC_TOKEN
 (in a Claude cloud session the proxy injects the real token, so any placeholder works).
@@ -26,19 +35,37 @@ TOKEN = os.environ.get("KBC_TOKEN", "proxy-injected")
 PROJECT_ID = 641
 RAW_BUCKET = "in.c-black-friday"
 
-TEMPLATE_SHOP = "lekarna_cz"
-TEMPLATE_RAW_TABLE = "lekarna_cz"
-TEMPLATE_ORIGIN = "lekarna.cz"
-TEMPLATE_FLOW_ID = "489457375"
+TEMPLATES = {
+    "main": {
+        "shop": "lekarna_cz",
+        "origin": "lekarna.cz",
+        "rawTable": "lekarna_cz",
+        "flowId": "489457375",
+        "flowName": "{shop}",
+    },
+    "feed": {
+        "shop": "alza_cz",
+        "origin": "alza.cz",
+        "rawTable": None,
+        "flowId": "489457695",
+        "flowName": "{Shop}_FEED",
+        # internal table aliases inside 00_feed (alza_feed, alza_feed_raw)
+        "extraPairs": [("alza_feed", "shop_feed")],
+    },
+}
 
-# Components whose flow tasks are cloned. The Google Sheets writer needs OAuth and its own
-# spreadsheet, so it is set up by hand in the UI and added to the flow afterwards.
+EXTRACTOR = "ex-generic-v2"
+
+# Tasks not cloned: the Google Sheets writer needs OAuth and its own spreadsheet, so it is
+# set up by hand in the UI and added to the flow afterwards.
 SKIPPED_COMPONENTS = {"keboola.wr-google-sheets"}
 
 REQUIRED_RAW_COLUMNS = [
     "itemId", "itemName", "itemUrl", "img", "currentPrice", "originalPrice",
     "shop", "shopOrigin", "slug", "date",
 ]
+
+SHOP_RE = r"[a-z0-9]+(_[a-z0-9]+)*_(cz|sk|hu|at|de|pl)"
 
 
 def request(method, path, form=None):
@@ -63,39 +90,6 @@ def list_config_names(component_id):
     return {c["name"] for c in request("GET", f"/v2/storage/components/{component_id}/configs")}
 
 
-def ui_link(component_id, config_id):
-    if component_id == "keboola.flow":
-        return f"{API}/admin/projects/{PROJECT_ID}/flows-v2/{config_id}"
-    if component_id == "keboola.snowflake-transformation":
-        return f"{API}/admin/projects/{PROJECT_ID}/transformations-v2/{component_id}/{config_id}"
-    return f"{API}/admin/projects/{PROJECT_ID}/components/{component_id}/{config_id}"
-
-
-def make_replacer(shop, raw_table, origin):
-    pairs = [
-        (f"{RAW_BUCKET}.{TEMPLATE_RAW_TABLE}", f"{RAW_BUCKET}.{raw_table}"),
-        (TEMPLATE_ORIGIN, origin),
-        (TEMPLATE_SHOP, shop),
-        (TEMPLATE_SHOP.capitalize(), shop.capitalize()),
-    ]
-
-    def replace(text):
-        for old, new in pairs:
-            text = text.replace(old, new)
-        return text
-
-    return replace
-
-
-def leftovers(text):
-    return sorted(set(m.group(0) for m in re.finditer(r"[\w.\-]*lekarna[\w.\-]*", text, re.I)))
-
-
-# ---------------------------------------------------------------- create-table
-
-HEADER_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "raw_table_header.csv")
-
-
 def table_exists(table_id):
     req = urllib.request.Request(f"{API}/v2/storage/tables/{table_id}", headers={"X-StorageApi-Token": TOKEN})
     try:
@@ -105,6 +99,45 @@ def table_exists(table_id):
         if e.code == 404:
             return False
         raise
+
+
+def ui_link(component_id, config_id):
+    if component_id == "keboola.flow":
+        return f"{API}/admin/projects/{PROJECT_ID}/flows-v2/{config_id}"
+    if component_id == "keboola.snowflake-transformation":
+        return f"{API}/admin/projects/{PROJECT_ID}/transformations-v2/{component_id}/{config_id}"
+    return f"{API}/admin/projects/{PROJECT_ID}/components/{component_id}/{config_id}"
+
+
+def make_replacer(tpl, shop, origin, raw_table=None):
+    pairs = []
+    if raw_table and tpl["rawTable"]:
+        pairs.append((f"{RAW_BUCKET}.{tpl['rawTable']}", f"{RAW_BUCKET}.{raw_table}"))
+    pairs += [
+        (tpl["origin"], origin),
+        (tpl["shop"], shop),
+        (tpl["shop"].capitalize(), shop.capitalize()),
+    ] + list(tpl.get("extraPairs", []))
+
+    def replace(text):
+        for old, new in pairs:
+            text = text.replace(old, new)
+        return text
+
+    return replace
+
+
+def leftovers(text, word):
+    return sorted(set(m.group(0) for m in re.finditer(rf"[\w.\-/]*{word}[\w.\-/]*", text, re.I)))
+
+
+def jcopy(obj):
+    return json.loads(json.dumps(obj))
+
+
+# ---------------------------------------------------------------- create-table
+
+HEADER_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "raw_table_header.csv")
 
 
 def cmd_create_table(args):
@@ -132,16 +165,10 @@ def cmd_create_table(args):
 
 def cmd_check(args):
     table_id = f"{RAW_BUCKET}.{args.raw_table}"
-    url = f"/v2/storage/tables/{table_id}"
-    req = urllib.request.Request(f"{API}{url}", headers={"X-StorageApi-Token": TOKEN})
-    try:
-        with urllib.request.urlopen(req) as resp:
-            table = json.load(resp)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            print(f"MISSING: table {table_id} does not exist yet. Run the shop's actor once (with upload).")
-            return 1
-        raise
+    if not table_exists(table_id):
+        print(f"MISSING: table {table_id} does not exist yet.")
+        return 1
+    table = request("GET", f"/v2/storage/tables/{table_id}")
     missing = [c for c in REQUIRED_RAW_COLUMNS if c not in table["columns"]]
     print(json.dumps({
         "table": table_id,
@@ -151,7 +178,7 @@ def cmd_check(args):
         "missingRequiredColumns": missing,
     }, indent=2, ensure_ascii=False))
     if missing:
-        print("PROBLEM: required columns are missing, the transformations would fail.")
+        print("PROBLEM: required columns are missing (or no data uploaded yet), the transformations would fail.")
         return 1
     print("OK")
     return 0
@@ -159,98 +186,143 @@ def cmd_check(args):
 
 # ---------------------------------------------------------------- plan
 
-def cmd_plan(args):
-    shop, raw, origin = args.shop, args.raw_table, args.origin
-    if not re.fullmatch(r"[a-z0-9]+(_[a-z0-9]+)*_(cz|sk|hu|at|de|pl)", shop):
-        sys.exit(f"--shop must look like 'newshop_cz', got {shop!r}")
-    replace = make_replacer(shop, raw, origin)
-    os.makedirs(args.out, exist_ok=True)
+def build_plan(kind, shop, origin, replace, out, customize=None, extra=None):
+    tpl = TEMPLATES[kind]
+    flow = get_config("keboola.flow", tpl["flowId"])["configuration"]
+    tasks, skipped = [], []
+    for t in flow["tasks"]:
+        comp = t["task"].get("componentId")
+        if not t.get("enabled", True) or comp is None or comp in SKIPPED_COMPONENTS:
+            skipped.append({"name": t.get("name"), "task": t["task"]})
+        else:
+            tasks.append(t)
 
-    flow = get_config("keboola.flow", TEMPLATE_FLOW_ID)["configuration"]
-    tasks = [t for t in flow["tasks"] if t.get("enabled", True)
-             and t["task"]["componentId"] not in SKIPPED_COMPONENTS]
-    skipped = [t["task"] for t in flow["tasks"] if t not in tasks]
-
-    configs = []
-    problems = []
-    existing_names = {}
+    word = tpl["shop"].split("_")[0]
+    configs, problems, existing_names = [], [], {}
     for t in tasks:
         comp, cid = t["task"]["componentId"], str(t["task"]["configId"])
         src = get_config(comp, cid)
-        new_name = replace(src["name"])
-        body = replace(json.dumps(src["configuration"], ensure_ascii=False))
-        rows = [{"name": replace(r["name"]),
-                 "configuration": json.loads(replace(json.dumps(r["configuration"], ensure_ascii=False)))}
-                for r in src.get("rows", [])]
-        for what in [new_name, body] + [json.dumps(r, ensure_ascii=False) for r in rows]:
-            for left in leftovers(what):
-                problems.append(f"{comp}/{cid} ({src['name']}): template name left in config: {left}")
-        if comp not in existing_names:
-            existing_names[comp] = list_config_names(comp)
-        if new_name in existing_names[comp]:
-            problems.append(f"{comp}: a config named {new_name!r} already exists")
-        configs.append({
+        cfg = {
             "templateComponentId": comp,
             "templateConfigId": cid,
             "templateName": src["name"],
-            "name": new_name,
+            "name": replace(src["name"]),
             "description": f"Cloned from {src['name']} ({comp}/{cid}) by the keboola-add-shop skill.",
-            "configuration": json.loads(body),
-            "rows": rows,
-        })
+            "configuration": json.loads(replace(json.dumps(src["configuration"], ensure_ascii=False))),
+            "rows": [{"name": replace(r["name"]),
+                      "configuration": json.loads(replace(json.dumps(r["configuration"], ensure_ascii=False)))}
+                     for r in src.get("rows", [])],
+        }
+        if customize:
+            customize(cfg)
+        for what in [cfg["name"], json.dumps(cfg["configuration"], ensure_ascii=False),
+                     json.dumps(cfg["rows"], ensure_ascii=False)]:
+            for left in leftovers(what, word):
+                problems.append(f"{comp}/{cid} ({src['name']}): template name left in config: {left}")
+        if comp not in existing_names:
+            existing_names[comp] = list_config_names(comp)
+        if cfg["name"] in existing_names[comp]:
+            problems.append(f"{comp}: a config named {cfg['name']!r} already exists")
+        configs.append(cfg)
 
     # flow: keep phases that still have tasks, re-link "next" over removed phases
-    kept_phase_ids = {str(t["phase"]) for t in tasks}
+    kept = {str(t["phase"]) for t in tasks}
     phases = {str(p["id"]): p for p in flow["phases"]}
 
     def resolve(goto, seen=()):
         goto = str(goto)
-        if goto in kept_phase_ids or goto not in phases or goto in seen:
-            return goto if goto in kept_phase_ids else None
-        nxt = phases[goto].get("next", [])
+        if goto in kept:
+            return goto
+        if goto not in phases or goto in seen:
+            return None
+        nxt = [n for n in phases[goto].get("next", []) if n.get("goto") is not None]
         return resolve(nxt[0]["goto"], seen + (goto,)) if nxt else None
 
     new_phases = []
     for p in flow["phases"]:
-        if str(p["id"]) not in kept_phase_ids:
+        if str(p["id"]) not in kept:
             continue
-        p = json.loads(json.dumps(p))
+        p = jcopy(p)
         nexts = []
         for n in p.get("next", []):
+            if n.get("goto") is None:
+                nexts.append(n)
+                continue
             target = resolve(n["goto"])
             if target:
                 nexts.append({**n, "goto": target})
         p["next"] = nexts
         new_phases.append(p)
 
+    flow_name = tpl["flowName"].format(shop=shop, Shop=shop.capitalize())
+    if flow_name in list_config_names("keboola.flow"):
+        problems.append(f"keboola.flow: a flow named {flow_name!r} already exists")
+
     plan = {
-        "shop": shop, "rawTable": f"{RAW_BUCKET}.{raw}", "origin": origin,
-        "template": {"shop": TEMPLATE_SHOP, "flowId": TEMPLATE_FLOW_ID},
+        "kind": kind, "shop": shop, "origin": origin,
+        "template": {"shop": tpl["shop"], "flowId": tpl["flowId"]},
+        **(extra or {}),
         "configs": configs,
-        "flow": {"name": shop, "phases": new_phases,
-                 "tasks": [json.loads(json.dumps(t)) for t in tasks]},
+        "flow": {"name": flow_name, "phases": new_phases, "tasks": [jcopy(t) for t in tasks]},
         "skippedTemplateTasks": skipped,
         "problems": problems,
     }
-    with open(os.path.join(args.out, "plan.json"), "w") as f:
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "plan.json")
+    with open(path, "w") as f:
         json.dump(plan, f, indent=2, ensure_ascii=False)
 
-    print(f"Plan written to {os.path.join(args.out, 'plan.json')}\n")
-    print("Will create:")
+    print(f"Plan written to {path}\n\nWill create:")
     for c in configs:
-        extra = f" (+{len(c['rows'])} row)" if c["rows"] else ""
-        print(f"  {c['templateComponentId']:38} {c['name']}{extra}")
-    print(f"  {'keboola.flow':38} {shop}")
+        extra_rows = f" (+{len(c['rows'])} row)" if c["rows"] else ""
+        print(f"  {c['templateComponentId']:38} {c['name']}{extra_rows}")
+    print(f"  {'keboola.flow':38} {flow_name}")
     print("\nFlow phases:", " -> ".join(p["name"] for p in new_phases))
-    print("\nNot cloned (template tasks disabled or set up by hand):")
-    for s in skipped:
-        print(f"  {s['componentId']}/{s['configId']}")
+    if skipped:
+        print("\nNot cloned (disabled in the template, notifications, or set up by hand):")
+        for s in skipped:
+            print(f"  {s['task'].get('componentId', s['task'].get('type'))}/{s['task'].get('configId', '')} {s['name'] or ''}")
     if problems:
         print("\nPROBLEMS (fix before apply):")
         for p in problems:
             print("  -", p)
         return 1
     return 0
+
+
+def check_shop(shop):
+    if not re.fullmatch(SHOP_RE, shop):
+        sys.exit(f"--shop must look like 'newshop_cz', got {shop!r}")
+
+
+def cmd_plan(args):
+    check_shop(args.shop)
+    replace = make_replacer(TEMPLATES["main"], args.shop, args.origin, args.raw_table)
+    return build_plan("main", args.shop, args.origin, replace, args.out,
+                      extra={"rawTable": f"{RAW_BUCKET}.{args.raw_table}"})
+
+
+def cmd_plan_feed(args):
+    check_shop(args.shop)
+    tpl = TEMPLATES["feed"]
+    replace = make_replacer(tpl, args.shop, args.origin)
+    data_type = f"{args.shop}_feed_raw"
+
+    def customize(cfg):
+        if cfg["templateComponentId"] != EXTRACTOR:
+            return
+        conf = cfg["configuration"]["parameters"]["config"]
+        cfg["configuration"]["parameters"]["api"]["baseUrl"] = args.base_url
+        conf["jobs"] = [{"dataType": data_type, "endpoint": e, "method": "GET"} for e in args.endpoint]
+        # The field mapping is Alza's. It must be checked against the new feed before apply.
+        cfg["mappingNeedsReview"] = True
+
+    return build_plan("feed", args.shop, args.origin, replace, args.out, customize, extra={
+        "feedRawTable": f"{RAW_BUCKET}.{data_type}",
+        "rawTable": f"{RAW_BUCKET}.{args.shop}_feed",
+        "baseUrl": args.base_url,
+        "endpoints": args.endpoint,
+    })
 
 
 # ---------------------------------------------------------------- apply
@@ -260,6 +332,9 @@ def cmd_apply(args):
         plan = json.load(f)
     if plan["problems"]:
         sys.exit("The plan has problems, run plan again after fixing them.")
+    unreviewed = [c["name"] for c in plan["configs"] if c.get("mappingNeedsReview")]
+    if unreviewed:
+        sys.exit(f"Review the feed mapping first, then set mappingNeedsReview to false in plan.json: {unreviewed}")
     result_path = os.path.join(args.plan, "result.json")
     result = json.load(open(result_path)) if os.path.exists(result_path) else {"created": []}
     done = {(c["templateComponentId"], c["templateConfigId"]): c for c in result["created"]}
@@ -297,16 +372,15 @@ def cmd_apply(args):
     else:
         tasks = []
         for t in plan["flow"]["tasks"]:
-            t = json.loads(json.dumps(t))
-            old = str(t["task"]["configId"])
-            t["task"]["configId"] = id_map[old]
-            t["name"] = f"{t['task']['componentId']}-{id_map[old]}"
+            t = jcopy(t)
+            new_id = id_map[str(t["task"]["configId"])]
+            t["task"]["configId"] = new_id
+            t["name"] = f"{t['task']['componentId']}-{new_id}"
             tasks.append(t)
-        flow_cfg = {"phases": plan["flow"]["phases"], "tasks": tasks}
         created = request("POST", "/v2/storage/components/keboola.flow/configs", {
             "name": plan["flow"]["name"],
-            "description": f"Cloned from flow {TEMPLATE_SHOP} by the keboola-add-shop skill.",
-            "configuration": json.dumps(flow_cfg, ensure_ascii=False),
+            "description": f"Cloned from flow {plan['template']['shop']} by the keboola-add-shop skill.",
+            "configuration": json.dumps({"phases": plan["flow"]["phases"], "tasks": tasks}, ensure_ascii=False),
         })
         result["flow"] = {"id": str(created["id"]), "url": ui_link("keboola.flow", created["id"])}
         save()
@@ -330,10 +404,17 @@ def main():
     pl.add_argument("--raw-table", required=True, help="raw table name in in.c-black-friday")
     pl.add_argument("--origin", required=True, help="value of shopOrigin in the raw data, e.g. newshop.cz")
     pl.add_argument("--out", required=True, help="directory for plan.json")
+    pf = sub.add_parser("plan-feed")
+    pf.add_argument("--shop", required=True, help="pipeline id, e.g. newshop_cz")
+    pf.add_argument("--origin", required=True, help="shop domain written to shopOrigin, e.g. newshop.cz")
+    pf.add_argument("--base-url", required=True, help="feed base URL, ending with /")
+    pf.add_argument("--endpoint", required=True, action="append", help="feed file under base URL; repeat for more")
+    pf.add_argument("--out", required=True, help="directory for plan.json")
     a = sub.add_parser("apply")
-    a.add_argument("--plan", required=True, help="directory with plan.json from the plan command")
+    a.add_argument("--plan", required=True, help="directory with plan.json from plan or plan-feed")
     args = p.parse_args()
-    commands = {"create-table": cmd_create_table, "check": cmd_check, "plan": cmd_plan, "apply": cmd_apply}
+    commands = {"create-table": cmd_create_table, "check": cmd_check, "plan": cmd_plan,
+                "plan-feed": cmd_plan_feed, "apply": cmd_apply}
     sys.exit(commands[args.cmd](args))
 
 
