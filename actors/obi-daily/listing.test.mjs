@@ -1,13 +1,75 @@
 import test from "ava";
-import {
-  appTileProducts,
-  categorySlug,
-  cleanText,
-  navigationLinks,
-  productCategory,
-  productId,
-  tileProducts
-} from "./listing.js";
+import { listingProducts, listingResult, productCategory, tileProducts } from "./listing.js";
+
+const url = "https://www.obi.cz/formatovaci-kapovaci-a-pokosove-pily/c/1337";
+const nbsp = "\u00a0";
+
+// Trimmed store of a category listing (13. 11. 2026), escaped as the page embeds it.
+const html = String.raw`<script>window.__INITIAL_STATE__='{"pinia":{"suche":{"suchergebnis":{
+"gesamtanzahlErgebnisse":117,"seitenAnzahl":2,
+"breadcrumbContent":{"breadcrumbs":[{"name":"Technika"},{"name":"Pily"}]},
+"ergebnisListe":[
+{"artikelNummer":"6188635","artikelName":"Einhell Kapovací pila TC-SM 2131\u002F2 \\"Dual\\"","detailseitenUrl":"\u002Fpily\u002Feinhell\u002Fp\u002F6188635",
+"bilder":[{"urlSchema":"https:\u002F\u002Fbilder.obi.cz\u002Fabc\u002F[PROFIL]\u002Fimage.jpeg"}],"jsonLdPreis":"2999.00",
+"preise":{"preisPrimary":{"formatierterPreis":"2${nbsp}999,-${nbsp}Kč*","waehrungsIsoCode":"CZK"},"vergleichsPreisPrimary":{"formatierterPreis":"3${nbsp}999,-${nbsp}Kč{hochzahl}"}}},
+{"artikelNummer":"7077332","artikelName":"Pila O\'Brien 1\u002F2\\" \u003Cmini\u003E","detailseitenUrl":"\u002Fpily\u002Fpila\u002Fp\u002F7077332",
+"bilder":[],"jsonLdPreis":"13.27","preise":{"preisPrimary":{"formatierterPreis":"13,27${nbsp}Kč*","waehrungsIsoCode":"CZK"}}},
+{"artikelNummer":"2800993","artikelName":"Podlahová podložka","detailseitenUrl":"\u002Fpodlozka\u002Fp\u002F2800993",
+"bilder":[],"jsonLdPreis":"399.00","preise":{"preisPrimary":{"formatierterPreis":"15,96${nbsp}Kč${nbsp}/${nbsp}m","waehrungsIsoCode":"CZK"},"vergleichsPreisPrimary":{"formatierterPreis":"20,-${nbsp}Kč${nbsp}/${nbsp}m"}}},
+{"artikelNummer":"1111111","isSponsoredProductAd":true}
+]}}}}';
+</script>`;
+
+test("listing state is read from the escaped JS string (#3682)", t => {
+  const result = listingResult(html);
+  t.is(result.gesamtanzahlErgebnisse, 117);
+  t.is(result.seitenAnzahl, 2);
+});
+
+test("page without the store has no listing", t => {
+  t.is(listingResult("<html><title>OBI</title></html>"), undefined);
+});
+
+test("products of a listing, without sponsored tiles", t => {
+  t.deepEqual(listingProducts({ result: listingResult(html), url }), [
+    {
+      itemId: "6188635",
+      itemUrl: "https://www.obi.cz/pily/einhell/p/6188635",
+      itemName: 'Einhell Kapovací pila TC-SM 2131/2 "Dual"',
+      img: "https://bilder.obi.cz/abc/pr07F/image.jpeg",
+      currency: "CZK",
+      currentPrice: 2999,
+      originalPrice: 3999,
+      discounted: true,
+      inStock: true,
+      category: "Technika/Pily"
+    },
+    {
+      itemId: "7077332",
+      itemUrl: "https://www.obi.cz/pily/pila/p/7077332",
+      itemName: `Pila O'Brien 1/2" <mini>`,
+      img: null,
+      currency: "CZK",
+      currentPrice: 13.27,
+      originalPrice: null,
+      discounted: false,
+      inStock: true,
+      category: "Technika/Pily"
+    },
+    {
+      itemId: "2800993",
+      itemUrl: "https://www.obi.cz/podlozka/p/2800993",
+      itemName: "Podlahová podložka",
+      img: null,
+      currency: "CZK",
+      currentPrice: 15.96,
+      originalPrice: 20,
+      discounted: true,
+      inStock: true,
+      category: "Technika/Pily"
+    }
+  ]);
+});
 
 // Trimmed tiles of the obi.cz Black Friday promotion (16. 11. 2026).
 const tiles = [
@@ -77,137 +139,4 @@ const productPage = `<ul class="breadcrumb">
 test("Black Friday category is the product page breadcrumb (#3694)", t => {
   t.is(productCategory(productPage), "Zahrada a volný čas/Pořádek v zahradě/Univerzální boxy");
   t.is(productCategory("<html><title>OBI</title></html>"), "");
-});
-
-const link = (type, href, linkPageType) => ({
-  type,
-  content: { link: { type: "LinkCTA", content: { trigger: "link", text: href, href, linkPageType } } }
-});
-
-// Trimmed panel of the header category menu on obi.cz (8. 12. 2026), with root menu entries mixed in.
-const panel = {
-  country: "cz",
-  language: "cs",
-  template: {
-    type: "SidePanelPage",
-    content: {
-      main: [
-        {
-          type: "Section",
-          content: {
-            elements: [
-              link("Banner400", "/stavebniny/c/877", "ses"),
-              {
-                type: "MainNavigationList",
-                content: {
-                  children: [
-                    link("MainNavigationItem", "/api/disc/header-v2/cz/cs/175"),
-                    link("MainNavigationItem", "/sucha-vystavba/hrazdene-zdivo/c/715", "ses"),
-                    link("MainNavigationItem", "/sortiment", "assortment"),
-                    link("MainNavigationItem", "/nabidky", "offers"),
-                    link("MainNavigationItem", "/api/disc/header-v2/cz/cs/2413943c", "advice_service")
-                  ]
-                }
-              }
-            ]
-          }
-        }
-      ]
-    }
-  }
-};
-
-test("header menu panel links its own category, child panels and leaf categories", t => {
-  t.deepEqual(navigationLinks(panel), {
-    panels: [{ href: "/api/disc/header-v2/cz/cs/175", name: "/api/disc/header-v2/cz/cs/175" }],
-    parents: ["/stavebniny/c/877"],
-    leaves: [{ href: "/sucha-vystavba/hrazdene-zdivo/c/715", name: "/sucha-vystavba/hrazdene-zdivo/c/715" }]
-  });
-});
-
-test("category slug of a menu link matches the first segment of its product URLs", t => {
-  t.is(categorySlug("/zrcadla-do-koupelny/prislusenstvi-k-zrcadlum/c/2120"), "prislusenstvi-k-zrcadlum");
-  t.is(categorySlug("/stavebniny/c/877"), "stavebniny");
-  t.is(
-    categorySlug("https://www.obi.cz/prislusenstvi-k-zrcadlum/kristall-form-sada/p/4654208"),
-    "prislusenstvi-k-zrcadlum"
-  );
-});
-
-test("product id ends with the Luhn check digit of its first six digits", t => {
-  const ids = ["4626123", "4654208", "6244107", "6244180", "7042237"];
-  t.deepEqual(
-    ids.map(id => productId(Number(id.slice(0, 6)))),
-    ids
-  );
-});
-
-// Trimmed tiles of the heyOBI app API (9. 12. 2026).
-const appTile = (id, url, primaryPrice, primaryReferencePrice = null) => ({
-  id,
-  name: `Product ${id}`,
-  image: "https://bilder.obi.cz/79def67d/prZZB",
-  url,
-  priceBox: { primaryPrice: { decimalSeparator: ",", currencySymbol: "Kč", ...primaryPrice } },
-  primaryReferencePrice
-});
-
-test("app tiles keep the listing's price unit and strike price, unlisted categories are skipped", t => {
-  const tiles = [
-    appTile("4654174", "https://www.obi.cz/prislusenstvi-k-zrcadlum/plech/p/4654174", { base: "1 075", decimal: "-" }),
-    appTile(
-      "6536684",
-      "https://www.obi.cz/vinylove-podlahy/dub/p/6536684?preselectedKp=true",
-      { base: "339", decimal: "50", unit: "m²" },
-      {
-        text: "599,- Kč / m²"
-      }
-    ),
-    appTile("6240030", "https://www.obi.cz/vestavne-kuchyne/respekta/p/6240030", { base: "37 990", decimal: "-" })
-  ];
-  const categoryPaths = {
-    "prislusenstvi-k-zrcadlum": "Koupelna/Zrcadla do koupelny/Příslušenství k zrcadlům",
-    "vinylove-podlahy": "Podlahy/Vinylové podlahy"
-  };
-  t.deepEqual(appTileProducts({ tiles, currency: "CZK", categoryPaths }), [
-    {
-      itemId: "4654174",
-      itemUrl: "https://www.obi.cz/prislusenstvi-k-zrcadlum/plech/p/4654174",
-      itemName: "Product 4654174",
-      img: "https://bilder.obi.cz/79def67d/pr07F/image.jpeg",
-      currency: "CZK",
-      currentPrice: 1075,
-      originalPrice: null,
-      discounted: false,
-      inStock: true,
-      category: "Koupelna/Zrcadla do koupelny/Příslušenství k zrcadlům"
-    },
-    {
-      itemId: "6536684",
-      itemUrl: "https://www.obi.cz/vinylove-podlahy/dub/p/6536684",
-      itemName: "Product 6536684",
-      img: "https://bilder.obi.cz/79def67d/pr07F/image.jpeg",
-      currency: "CZK",
-      currentPrice: 339.5,
-      originalPrice: 599,
-      discounted: true,
-      inStock: true,
-      category: "Podlahy/Vinylové podlahy"
-    }
-  ]);
-});
-
-test("no-break spaces in names become plain spaces", t => {
-  t.is(cleanText("Sklenice na limonádu s\u00a0brčkem\u202f0,5\u00a0 l "), "Sklenice na limonádu s brčkem 0,5 l");
-  t.is(cleanText(undefined), null);
-});
-
-test("app tile without an image keeps the product", t => {
-  const tile = appTile("1095009", "https://www.obi.cz/stavebniny/p/1095009", { base: "10", decimal: "-" });
-  const [product] = appTileProducts({
-    tiles: [{ ...tile, image: undefined }],
-    currency: "CZK",
-    categoryPaths: { stavebniny: "Stavebniny" }
-  });
-  t.is(product.img, null);
 });

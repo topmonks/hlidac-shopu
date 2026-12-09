@@ -1,21 +1,27 @@
+import { URL } from "url";
 import { HttpCrawler } from "@crawlee/http";
-import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { ActorType } from "@hlidac-shopu/actors-common/actor-type.js";
-import { getInput } from "@hlidac-shopu/actors-common/crawler.js";
+import { getInput, restPageUrls } from "@hlidac-shopu/actors-common/crawler.js";
+import { parseXML } from "@hlidac-shopu/actors-common/dom.js";
 import { uploadToKeboola } from "@hlidac-shopu/actors-common/keboola.js";
 import rollbar from "@hlidac-shopu/actors-common/rollbar.js";
+import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, Dataset, LogLevel, log } from "apify";
-import { URL } from "url";
-import { appTileProducts, categorySlug, navigationLinks, productCategory, productId, tileProducts } from "./listing.js";
+import { listingProducts, listingResult, productCategory, tileProducts } from "./listing.js";
 
 /** @enum {string} */
 const Labels = {
   Start: "START",
-  Navigation: "NAVIGATION",
-  AppTiles: "APP_TILES",
+  SitemapIndex: "SITEMAP_INDEX",
+  CategorySitemap: "CATEGORY_SITEMAP",
+  List: "LIST",
+  SubCat: "SUBCAT",
   BlackFriday: "BLACK_FRIDAY",
   BlackFridayDetail: "BLACK_FRIDAY_DETAIL"
 };
+
+/** Language of the product-tile API in the shops that run the Black Friday promotion. */
+const BLACK_FRIDAY_LANGUAGES = { cz: "cs", sk: "sk" };
 
 /**
  * The Black Friday page shows a hand-picked grid of product ids (obi.cz adds
@@ -25,83 +31,124 @@ const Labels = {
  * in. Store `000` is the price the shop shows before a store is chosen.
  */
 function blackFridayRequest({ homePageUrl, country, offset = 0 }) {
-  const language = LANGUAGES[country];
+  const language = BLACK_FRIDAY_LANGUAGES[country];
+  if (!language) {
+    throw new Error(`No Black Friday promotion known for ${homePageUrl}`);
+  }
   const url = new URL(`/api/disc/product-tiles/by-promotion/${country}/${language}/000`, homePageUrl);
   url.searchParams.set("promotionIds", `BLACK_DEALS_CROSS_${country.toUpperCase()}`);
   url.searchParams.set("limit", "999");
   url.searchParams.set("offset", String(offset));
   return {
     url: url.href,
-    headers: { ...APP_USER_AGENT, "X-application": "fe-fo", Accept: "application/json; version=2" },
+    headers: { "X-application": "fe-fo", Accept: "application/json; version=2" },
     userData: { label: Labels.BlackFriday }
   };
 }
 
-// obi.* answers datacenter IPs with a 404 "Access blocked" page, except for the heyOBI Android app's User-Agent.
-const APP_USER_AGENT = { "User-Agent": "heyOBI APP / Android Phone 34 / 26.11.10 / 5952" };
+// The header category navigation is rendered client side, so the home page HTML
+// contains no category tree. The XML sitemap advertised in robots.txt is the
+// only server rendered listing of all categories.
+function sitemapIndexRequests({ body, homePageUrl }) {
+  return body
+    .toString()
+    .split(/\r?\n/)
+    .map(line => line.match(/^\s*Sitemap:\s*(\S+)/i)?.[1])
+    .filter(url => url?.endsWith("sitemap_index.xml"))
+    .map(url => ({
+      url: new URL(url, homePageUrl).href,
+      userData: { label: Labels.SitemapIndex }
+    }));
+}
 
-/** Language of the shop's own APIs in each country. */
-const LANGUAGES = { cz: "cs", sk: "sk" };
+function categorySitemapRequests({ body, homePageUrl }) {
+  const { document } = parseXML(body.toString());
+  return document
+    .querySelectorAll("sitemap loc")
+    .map(loc => loc.textContent.trim())
+    .filter(url => url.includes("obi-category"))
+    .map(url => ({
+      url: new URL(url, homePageUrl).href,
+      userData: { label: Labels.CategorySitemap }
+    }));
+}
 
-// The sitemaps in robots.txt are gone (404), the header category menu is the only full category tree left.
-function navigationRootRequest({ homePageUrl, country }) {
-  const language = LANGUAGES[country];
+/**
+ * The sitemap lists every level of the category tree, and a parent listing
+ * repeats the products of its children ("Obklady a dlažby" shows 827
+ * products, exactly the sum of its eight sub-categories). Products are
+ * deduplicated by id across listings, so when parents and leaves were crawled
+ * together a product's category depended on which listing happened to be
+ * processed first, and products went missing from their leaf category. The
+ * leaves are crawled first and the parents only after them, because a parent
+ * can also hold products none of its children list ("Květináče" has 140 such
+ * planters), which the parent walk then picks up under its own breadcrumb.
+ *
+ * The URL encodes the tree as `/<parent-slug>/<own-slug>/c/<id>`, so a category
+ * is a parent when its own slug is the parent slug of another category.
+ */
+function categoryRequests({ body, homePageUrl }) {
+  const { document } = parseXML(body.toString());
+  const urls = document
+    .querySelectorAll("url loc")
+    .map(loc => loc.textContent.trim())
+    .filter(url => url.includes("/c/"));
+  const parentSlugs = new Set(
+    urls
+      .map(categorySlugs)
+      .map(slugs => slugs.at(-2))
+      .filter(Boolean)
+  );
+  const requests = url =>
+    LISTING_PASSES.map(pass => listingRequest({ url: new URL(url, homePageUrl).href, label: Labels.SubCat, pass }));
+  const isParent = url => parentSlugs.has(categorySlugs(url).at(-1));
   return {
-    url: new URL(`/api/disc/header-v2/${country}/${language}/root`, homePageUrl).href,
-    headers: APP_USER_AGENT,
-    userData: { label: Labels.Start, path: [] }
+    leaves: urls.filter(url => !isParent(url)).flatMap(requests),
+    parents: urls.filter(isParent).flatMap(requests)
   };
 }
 
-function navigationRequest({ href, path, homePageUrl }) {
+/**
+ * The shop answers the same listing URL from backends whose indexes
+ * disagree: the one category came back with 1364 products on one request
+ * and 590 on the next, each with its own order and page count, so a single
+ * walk over the pages misses about one product in a hundred. Every listing
+ * is walked twice, on separate requests, and the walks are deduplicated by
+ * product id.
+ */
+const LISTING_PASSES = [1, 2];
+
+function listingRequest({ url, label, pass }) {
   return {
-    url: new URL(href, homePageUrl).href,
-    headers: APP_USER_AGENT,
-    userData: { label: Labels.Navigation, path }
+    url,
+    uniqueKey: pass === 1 ? url : `${url}#pass${pass}`,
+    userData: { label, pass }
   };
 }
 
-const CATEGORY_PATHS_KEY = "CATEGORY_PATHS";
-
-const CURRENCIES = { cz: "CZK", sk: "EUR" };
-
-// The heyOBI Android app's key; base64 only to keep it out of plain-text search.
-const APP_API_KEY = Buffer.from("Umg1N3EzdnRPUFlUZjZGdEFyVk4xYm95MkF5RWlJcWFHRW1uTWtzNw==", "base64").toString();
-
-// The endpoint answers 400 to more than 100 ids.
-const APP_TILES_BATCH = 100;
-
-// Store 000 is the shop's price before a store is chosen and returns every product, other stores only their own.
-function appTilesRequest({ country, ids }) {
-  const language = LANGUAGES[country];
-  const url = new URL(`https://api.live.app.obi.de/v1/bffs/product-tile/by-id/${country}/${language}/000`);
-  url.searchParams.set("productIds", ids.join(","));
-  return {
-    url: url.href,
-    uniqueKey: `app-tiles-${ids[0]}-${ids.length}`,
-    headers: {
-      "x-api-key": APP_API_KEY,
-      "x-app-type": "b2c",
-      "x-obi-locale": `${language}-${country.toUpperCase()}`,
-      Accept: "application/vnd.obi.bff.product-tile.by-id.v1+json"
-    },
-    userData: { label: Labels.AppTiles }
-  };
+function categorySlugs(url) {
+  return new URL(url).pathname.split("/c/")[0].split("/").filter(Boolean);
 }
 
-function appTilesRequests({ country }) {
-  const requests = [];
-  for (let first = 100000; first <= 999999; first += APP_TILES_BATCH) {
-    const ids = [];
-    for (let base = first; base < first + APP_TILES_BATCH; base++) ids.push(productId(base));
-    requests.push(appTilesRequest({ country, ids }));
+function categoryId(url) {
+  return new URL(url).pathname.match(/\/c\/(\d+)/)?.[1];
+}
+
+/**
+ * The site now and then answers a listing request with a page that has no
+ * products at all, although the same URL lists products when fetched again.
+ * Throwing lets the crawler retry on a fresh session instead of silently
+ * losing the category or page.
+ */
+function parseListing({ body, url, session }) {
+  const html = body.toString();
+  const result = listingResult(html);
+  if (!result) {
+    session?.retire();
+    const title = html.match(/<title[^>]*>([^<]*)/)?.[1].trim() ?? "";
+    throw new Error(`Listing without product state: ${url} (${body.length} bytes, title "${title}")`);
   }
-  return requests;
-}
-
-// App API URLs carry 100 product ids.
-function shortUrl(url) {
-  return url.length > 100 ? `${url.slice(0, 100)}…` : url;
+  return result;
 }
 
 async function main() {
@@ -110,31 +157,28 @@ async function main() {
   rollbar.init();
 
   const processedIds = new Set();
-  // Category slug to its path in the menu, like `Koupelna/Zrcadla do koupelny/Příslušenství k zrcadlům`.
-  const categoryPaths = (await Actor.getValue(CATEGORY_PATHS_KEY)) ?? {};
-  Actor.on("persistState", () => Actor.setValue(CATEGORY_PATHS_KEY, categoryPaths));
+  const crawledCategories = new Set();
   const stats = await withPersistedStats({
     urls: 0,
     items: 0,
     totalItems: 0,
-    categories: 0,
-    appBatches: 0,
-    discounted: 0,
-    unlistedProducts: 0,
+    emptyCategories: 0,
+    redirectedCategories: 0,
     failed: 0
   });
 
-  const { development, maxRequestRetries, country, type = ActorType.Full } = await getInput();
-  if (!LANGUAGES[country]) throw new Error(`Unknown country "${country}", use cz or sk`);
+  const { development, proxyGroups, maxRequestRetries, country = "cz", type = ActorType.Full } = await getInput();
 
   if (development) {
     log.setLevel(LogLevel.DEBUG);
   }
 
-  const homePageUrl = `https://www.obi.${country}`;
+  const homePageUrl = `https://www.obi${country === "it" ? "-italia" : ""}.${country}`;
 
-  // The menu and the app API let any Apify datacenter IP through, the whole pool spreads the requests widest.
-  const proxyConfiguration = await Actor.createProxyConfiguration({ useApifyProxy: !development });
+  const proxyConfiguration = await Actor.createProxyConfiguration({
+    groups: proxyGroups,
+    useApifyProxy: !development
+  });
 
   async function pushProducts(products) {
     const newProducts = products.filter(({ itemId }) => {
@@ -148,76 +192,111 @@ async function main() {
   }
 
   const crawler = new HttpCrawler({
-    // The app API throttles busy IPs with 500 for whole batches; 1200 per minute set it off.
-    maxRequestsPerMinute: 300,
-    maxConcurrency: 10,
+    maxRequestsPerMinute: 1200,
     requestHandlerTimeoutSecs: 45,
-    // Some app API batches take over 30 s to answer.
-    navigationTimeoutSecs: 60,
-    additionalMimeTypes: ["application/vnd.obi.bff.product-tile.by-id.v1+json"],
+    // robots.txt is served as text/plain, which HttpCrawler rejects by default
+    additionalMimeTypes: ["text/plain"],
     proxyConfiguration,
     maxRequestRetries,
     useSessionPool: true,
     persistCookiesPerSession: true,
-    // Let 500 reach the blocked-status check below, which retires the session; it still fails the request.
-    ignoreHttpErrorStatusCodes: [500],
     sessionPoolOptions: {
-      maxPoolSize: 150,
-      // 500 is how the app API throttles an IP, so retry it on another one.
-      blockedStatusCodes: [401, 403, 429, 500]
+      maxPoolSize: 150
     },
     async requestHandler(context) {
       const { request, body, crawler, session } = context;
       const { url } = request;
-      log.debug(`Processing ${shortUrl(request.url)}`);
+      log.info(`Processing ${request.url}`);
       const { label } = request.userData;
       switch (label) {
         case Labels.Start:
-        case Labels.Navigation:
           {
-            if (body.toString().trimStart().startsWith("<")) {
-              // A 200 HTML page here is a block page, so try again on a new proxy IP.
-              session?.retire();
-              const title = body.toString().match(/<title>([^<]*)/)?.[1];
-              throw new Error(
-                `Got HTML instead of the menu JSON, status ${context.response.statusCode}, title "${title}"`
-              );
+            const requests = sitemapIndexRequests({ body, homePageUrl });
+            if (!requests.length) {
+              throw new Error(`No sitemap index found in ${request.url}`);
             }
-            const { panels, parents, leaves } = navigationLinks(JSON.parse(body.toString()));
-            if (label === Labels.Start && !panels.length && !leaves.length) {
-              throw new Error(`No categories in the header menu ${url}`);
-            }
-            const { path } = request.userData;
-            for (const href of parents) categoryPaths[categorySlug(href)] = path.join("/");
-            for (const { href, name } of leaves) categoryPaths[categorySlug(href)] = [...path, name].join("/");
-            const panelRequests = panels.map(({ href, name }) =>
-              navigationRequest({ href, path: [...path, name], homePageUrl })
-            );
-            await crawler.requestQueue.addRequests(panelRequests);
-            stats.add("urls", panelRequests.length);
+            stats.add("urls", requests.length);
+            await crawler.requestQueue.addRequests(requests, {
+              forefront: true
+            });
           }
           break;
-        case Labels.AppTiles:
+        case Labels.SitemapIndex:
           {
-            const { data } = JSON.parse(body.toString());
-            if (!Array.isArray(data)) {
-              throw new Error(`No tiles in ${shortUrl(url)}: ${body.toString().slice(0, 200)}`);
+            const requests = categorySitemapRequests({ body, homePageUrl });
+            if (!requests.length) {
+              throw new Error(`No category sitemap found in ${request.url}`);
             }
-            const products = appTileProducts({ tiles: data, currency: CURRENCIES[country], categoryPaths });
-            stats.add("unlistedProducts", data.length - products.length);
-            stats.add("discounted", products.filter(product => product.discounted).length);
-            await pushProducts(products);
-            stats.inc("appBatches");
-            const { appBatches, items } = stats.get();
-            if (appBatches % 500 === 0) log.info(`App API: ${appBatches} batches done, ${items} products so far`);
+            stats.add("urls", requests.length);
+            await crawler.requestQueue.addRequests(requests, {
+              forefront: true
+            });
           }
+          break;
+        case Labels.CategorySitemap:
+          {
+            const { leaves, parents } = categoryRequests({ body, homePageUrl });
+            log.info(`Found ${leaves.length} leaf and ${parents.length} parent category requests`);
+            for (const { url } of [...leaves, ...parents]) crawledCategories.add(categoryId(url));
+            stats.add("urls", leaves.length + parents.length);
+            await crawler.requestQueue.addRequests(leaves, {
+              forefront: true
+            });
+            await crawler.requestQueue.addRequests(parents);
+          }
+          break;
+        case Labels.SubCat:
+          {
+            const loadedUrl = request.loadedUrl ?? url;
+            const loadedId = categoryId(loadedUrl);
+            if (loadedId !== categoryId(url)) {
+              // A quarter of the sitemap's categories no longer exist and
+              // redirect to their parent. Processing the parent's listing
+              // under the dead URL would repeat every product of its live
+              // children, so the parent is crawled once, and only after the
+              // children, which keeps a product in the category that lists it
+              // and still picks up products no live child shows.
+              stats.inc("redirectedCategories");
+              if (crawledCategories.has(loadedId)) return;
+              crawledCategories.add(loadedId);
+              await crawler.requestQueue.addRequests(
+                LISTING_PASSES.map(pass => listingRequest({ url: loadedUrl, label: Labels.SubCat, pass }))
+              );
+              return;
+            }
+
+            const result = parseListing({ body, url, session });
+
+            // The sitemap already names every leaf category, so an empty
+            // listing is left alone. Following its navigation links led back
+            // to the parent listing and reintroduced the duplicates.
+            if (!result.gesamtanzahlErgebnisse) {
+              log.warning(`No products on ${url}`);
+              stats.inc("emptyCategories");
+              return;
+            }
+
+            const pageRequests = restPageUrls(result.seitenAnzahl, page => {
+              const pageUrl = new URL(loadedUrl);
+              pageUrl.searchParams.set("page", page);
+              return listingRequest({ url: pageUrl.href, label: Labels.List, pass: request.userData.pass });
+            });
+            await crawler.requestQueue.addRequests(pageRequests, {
+              forefront: true
+            });
+            stats.add("urls", pageRequests.length);
+
+            await pushProducts(listingProducts({ result, url }));
+          }
+          break;
+        case Labels.List:
+          await pushProducts(listingProducts({ result: parseListing({ body, url, session }), url }));
           break;
         case Labels.BlackFriday:
           {
             const { data, meta } = JSON.parse(body.toString());
             const requests = tileProducts({ tiles: data, url }).map(product => ({
               url: product.itemUrl,
-              headers: APP_USER_AGENT,
               userData: { label: Labels.BlackFridayDetail, product }
             }));
             if (meta.hasNext) {
@@ -240,7 +319,7 @@ async function main() {
       }
     },
     async failedRequestHandler({ request }, error) {
-      log.error(`Request ${shortUrl(request.url)} failed multiple times`, error);
+      log.error(`Request ${request.url} failed multiple times`, error);
       stats.inc("failed");
       // A Black Friday product is kept without its category rather than lost.
       if (request.userData.label === Labels.BlackFridayDetail) {
@@ -250,28 +329,13 @@ async function main() {
   });
 
   log.info("crawler starts.");
-  if (type === ActorType.BlackFriday) {
-    await crawler.run([blackFridayRequest({ homePageUrl, country })]);
-  } else {
-    await crawler.run([navigationRootRequest({ homePageUrl, country })]);
-    stats.add("categories", Object.keys(categoryPaths).length);
-    log.info(`Menu: ${Object.keys(categoryPaths).length} categories`);
-    if (!Object.keys(categoryPaths).length) {
-      throw new Error("No categories in the header menu - blocked or menu structure changed");
-    }
-    const appTiles = appTilesRequests({ country });
-    stats.add("urls", appTiles.length);
-    log.info(`App API: scanning ${appTiles.length} batches of ${APP_TILES_BATCH} product ids`);
-    // Keep the queue so a resumed run skips the batches it already has.
-    await crawler.run(appTiles, { purgeRequestQueue: false });
-  }
+  await crawler.run(
+    type === ActorType.BlackFriday
+      ? [blackFridayRequest({ homePageUrl, country })]
+      : [{ url: `${homePageUrl}/robots.txt`, userData: { label: Labels.Start } }]
+  );
 
   await stats.save();
-  const { items, discounted, unlistedProducts, categories, appBatches, failed } = stats.get();
-  log.info(
-    `Found ${items} products (${discounted} discounted) in ${categories} categories, ` +
-      `skipped ${unlistedProducts} not in the menu, ${appBatches} app batches, ${failed} failed requests`
-  );
   // A listing markup change fails every listing; without this the run still
   // succeeded with an empty dataset (#3682).
   if (!processedIds.size) {
@@ -280,7 +344,7 @@ async function main() {
 
   if (!development) {
     const suffix = type === ActorType.BlackFriday ? "_bf" : "";
-    const tableName = `obi_${country}${suffix}`;
+    const tableName = `obi${country === "it" ? "-italia" : ""}_${country}${suffix}`;
     await uploadToKeboola(tableName);
     log.info(`update to Keboola finished ${tableName}.`);
   }
