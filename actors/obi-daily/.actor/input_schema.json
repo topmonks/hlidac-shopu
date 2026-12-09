@@ -1,0 +1,16 @@
+{
+  "title": "OBI",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "country": {
+      "title": "Country",
+      "type": "string",
+      "description": "Shop to scrape: cz for obi.cz (Czech), sk for obi.sk (Slovak). The language of the shop's APIs follows from it.",
+      "editor": "select",
+      "enum": ["cz", "sk"],
+      "enumTitles": ["Czechia (obi.cz, cs)", "Slovakia (obi.sk, sk)"]
+    }
+  },
+  "required": ["country"]
+}

@@ -2,13 +2,6 @@
 ```
 obi.cz
 obi.sk
-obi.de
-obi.pl
-obi.ch
-obi.hu
-obi.ru
-obi.at
-obi-italia.it
 ```
 
 ### INPUT development
@@ -17,7 +10,6 @@ obi-italia.it
   "country": "cz",
   "development": true,
   "debug": true,
-  "proxyGroups": ["CZECH_LUMINATI"],
   "maxRequestRetries": 3,
   "maxConcurrency": 10
 }
@@ -29,7 +21,7 @@ obi-italia.it
   "country": "cz"
 }
 ```
-where country: cz, sk, de, pl, ch, hu, ru, at, it
+where country (required): cz or sk
 
 ### OUTPUT
 ```

@@ -1,62 +1,18 @@
 import { parseHTML } from "@hlidac-shopu/actors-common/dom.js";
 import { cleanPrice } from "@hlidac-shopu/actors-common/product.js";
 
-const STATE_MARKER = "window.__INITIAL_STATE__='";
+// NBSP, narrow NBSP and thin space become plain spaces.
+export function cleanText(text) {
+  return (
+    text
+      ?.replace(/[\u00a0\u202f\u2009]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() ?? null
+  );
+}
 
 /** Image size the listing tiles show (300 px wide). */
 const IMAGE_PROFILE = "pr07F";
-
-/**
- * Category listings are rendered from a Pinia store that the page embeds as
- * JSON text inside a single-quoted JS string, with `\` and `'` escaped.
- * Undoing those two gives the JSON back; the `\uXXXX` the page writes for `/`,
- * `<` and `>` sits inside JSON strings, where `JSON.parse` decodes it.
- *
- * @param {string} html
- * @returns {object | undefined} search result of the listing
- */
-export function listingResult(html) {
-  const start = html.indexOf(STATE_MARKER);
-  if (start === -1) return;
-  const end = html.lastIndexOf("'", html.indexOf("</script>", start));
-  const json = html.slice(start + STATE_MARKER.length, end).replace(/\\(['\\])/g, "$1");
-  return JSON.parse(json).pinia?.suche?.suchergebnis;
-}
-
-/**
- * Size and colour variants are listed as separate products, each in the
- * category it belongs to. Sponsored tiles advertise products of other
- * categories and are skipped, so a product keeps the category that lists it.
- * The price is the one the tile shows as its largest number (`preisPrimary`):
- * per m or m² for products sold by length or area. `jsonLdPreis` is the price
- * of the whole sales unit (a roll, a pack) and does not match it.
- *
- * @param {{ result: object, url: string }} options
- */
-export function listingProducts({ result, url }) {
-  const category = result.breadcrumbContent.breadcrumbs.map(({ name }) => name).join("/");
-  return result.ergebnisListe
-    .filter(item => !item.isSponsoredProductAd)
-    .map(item => {
-      const { preisPrimary, vergleichsPreisPrimary } = item.preise;
-      const currentPrice = cleanPrice(preisPrimary.formatierterPreis);
-      const originalPrice = cleanPrice(vergleichsPreisPrimary?.formatierterPreis);
-      return {
-        itemId: item.artikelNummer,
-        itemUrl: new URL(item.detailseitenUrl, url).href,
-        itemName: item.artikelName,
-        img: item.bilder[0]?.urlSchema.replace("[PROFIL]", IMAGE_PROFILE) ?? null,
-        currency: preisPrimary.waehrungsIsoCode,
-        currentPrice,
-        originalPrice,
-        discounted: Boolean(originalPrice && originalPrice > currentPrice),
-        // The listing shows only whether a product can be ordered online, not stock.
-        inStock: true,
-        category
-      };
-    })
-    .filter(product => product.currentPrice);
-}
 
 /**
  * The Black Friday page renders its products from the shop's product-tile
@@ -75,7 +31,7 @@ export function tileProducts({ tiles, url }) {
     return {
       itemId: id,
       itemUrl: new URL(link.href, url).href,
-      itemName: name,
+      itemName: cleanText(name),
       img: `${image.content.provider.content.baseUrl}/${image.content.id}/${IMAGE_PROFILE}/image.jpeg`,
       currency: price.currency.code,
       currentPrice,
@@ -102,4 +58,77 @@ export function productCategory(html) {
     .querySelectorAll('span[data-ui-name^="breadcrumb.level"]')
     .map(span => span.textContent.trim())
     .join("/");
+}
+
+/**
+ * Links of one panel of the header category menu (`/api/disc/header-v2/<country>/<language>/<id>`).
+ *
+ * @param {object} panel parsed header-v2 response
+ * @returns {{ panels: {href: string, name: string}[], parents: string[], leaves: {href: string, name: string}[] }}
+ */
+export function navigationLinks(panel) {
+  const links = { panels: [], parents: [], leaves: [] };
+  collectLinks(panel.template, null, links);
+  return links;
+}
+
+function collectLinks(node, parentType, links) {
+  if (Array.isArray(node)) {
+    for (const child of node) collectLinks(child, parentType, links);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  const { href, linkPageType, text: name } = node.content ?? {};
+  if (node.type === "LinkCTA" && href) {
+    // Advice and magazine panels are typed (`advice_service`, `magazin`), category panels are not.
+    if (href.startsWith("/api/disc/header-v2/") && !linkPageType) links.panels.push({ href, name });
+    // The banner links the panel's own category, the items its children without a panel.
+    else if (linkPageType === "ses" && parentType === "Banner400") links.parents.push(href);
+    else if (linkPageType === "ses" && parentType === "MainNavigationItem") links.leaves.push({ href, name });
+  }
+  for (const value of Object.values(node)) collectLinks(value, node.type ?? parentType, links);
+}
+
+// `/parent/child/c/123` gives `child`, the first path segment of every product URL in that category.
+export function categorySlug(href) {
+  const segments = new URL(href, "https://www.obi.cz").pathname.split("/").filter(Boolean);
+  const index = segments.indexOf("c");
+  return index > 0 ? segments[index - 1] : segments[0];
+}
+
+// Product ids are 6 digits plus a Luhn check digit.
+export function productId(base) {
+  let sum = 0;
+  const digits = String(base).split("").reverse();
+  for (let i = 0; i < digits.length; i++) {
+    const doubled = Number(digits[i]) * (i % 2 === 0 ? 2 : 1);
+    sum += doubled > 9 ? doubled - 9 : doubled;
+  }
+  return `${base}${(10 - (sum % 10)) % 10}`;
+}
+
+// Products whose category is missing from the menu are not listed by the shop (built-in kitchens, garden houses).
+export function appTileProducts({ tiles, currency, categoryPaths }) {
+  return tiles
+    .map(({ id, name, url, image, priceBox, primaryReferencePrice }) => {
+      const itemUrl = url.split("?")[0];
+      const { base, decimal } = priceBox.primaryPrice;
+      const currentPrice = cleanPrice(`${base},${decimal}`);
+      // Set only on discounted tiles, in the primary price's unit: `599,- Kč / m²`.
+      const originalPrice = cleanPrice(primaryReferencePrice?.text);
+      return {
+        itemId: id,
+        itemUrl,
+        itemName: cleanText(name),
+        img: image ? `${image.replace(/\/[^/]+$/, "")}/${IMAGE_PROFILE}/image.jpeg` : null,
+        currency,
+        currentPrice,
+        originalPrice,
+        discounted: Boolean(originalPrice && originalPrice > currentPrice),
+        // Store 000 has no stock, so like the old listings this stays true.
+        inStock: true,
+        category: cleanText(categoryPaths[categorySlug(itemUrl)])
+      };
+    })
+    .filter(product => product.category && product.currentPrice);
 }
