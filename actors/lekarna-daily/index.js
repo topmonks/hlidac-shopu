@@ -39,7 +39,7 @@ export function extractItems(products) {
       return {
         itemId: product.id,
         itemName: product.name,
-        itemUrl: `https://lekarna.cz/${itemUrl}`,
+        itemUrl: new URL(itemUrl, "https://lekarna.cz").href,
         img: itemImgUrl,
         category: product.categories,
         currentPrice: finalPrice,
