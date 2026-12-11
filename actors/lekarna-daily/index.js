@@ -10,14 +10,16 @@ import { Actor, log } from "apify";
 
 const web = "https://www.lekarna.cz";
 
-function extractItems(products) {
+function parsePrice(text) {
+  return parseFloat(text?.replace("Kč", "").replace(/\s/g, ""));
+}
+
+export function extractItems(products) {
   return Array.from(products)
     .map(item => {
       const itemHeader = item.querySelector("a[data-datalayer]");
-      const itemOriginalPrice = item.querySelector("p.items-center span.line-through");
-      const originalPrice = itemOriginalPrice
-        ? parseFloat(itemOriginalPrice.textContent.replace("Kč", "").replace(/\s/g, "").trim())
-        : null;
+      const itemOriginalPrice = item.querySelector('[data-test="product-card-price-old"]');
+      const originalPrice = itemOriginalPrice ? parsePrice(itemOriginalPrice.textContent) : null;
 
       const itemJsonObject = JSON.parse(itemHeader.dataset.datalayer);
       const [product] = itemJsonObject.ecommerce.products;
@@ -25,27 +27,24 @@ function extractItems(products) {
       const itemUrl = itemHeader.getAttribute("href");
       const itemImgUrl = item.querySelector("picture img").getAttribute("src");
 
-      const couponPrice = parseFloat(
-        item
-          .querySelector("form[id*='productAutomaticDiscount'] + button")
-          ?.querySelector("strong.whitespace-no-wrap")
-          ?.textContent?.replace("Kč", "")
-          ?.replace(/\s/g, "")
-          ?.trim()
+      const couponPrice = parsePrice(
+        item.querySelector('[data-test="product-card-code-offer"] > span:last-child')?.textContent
       );
 
       if (parseFloat(product.price) <= 0) {
         return log.debug(`Skip product without price [${product.name}]`);
       }
+      const finalPrice = couponPrice || currentPrice;
+      const finalOriginalPrice = couponPrice ? (originalPrice ?? currentPrice) : originalPrice;
       return {
         itemId: product.id,
         itemName: product.name,
-        itemUrl: `https://lekarna.cz/${itemUrl}`,
+        itemUrl: new URL(itemUrl, "https://lekarna.cz").href,
         img: itemImgUrl,
         category: product.categories,
-        currentPrice: couponPrice ? couponPrice : currentPrice,
-        originalPrice: couponPrice ? (originalPrice ?? currentPrice) : originalPrice,
-        discounted: originalPrice > currentPrice,
+        currentPrice: finalPrice,
+        originalPrice: finalOriginalPrice,
+        discounted: finalOriginalPrice > finalPrice,
         currency: "CZK",
         inStock: product.availability === "InStock"
       };
