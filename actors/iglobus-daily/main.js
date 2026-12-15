@@ -6,6 +6,7 @@ import { saveUniqProducts } from "@hlidac-shopu/actors-common/product.js";
 import rollbar from "@hlidac-shopu/actors-common/rollbar.js";
 import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, LogLevel, log } from "apify";
+import { extractProduct } from "./extract.js";
 
 // iGlobus rebranded to globusonline.cz in early 2026. Every shop.iglobus.cz
 // URL now 301-redirects to globusonline.cz, and the old /store/switch endpoint
@@ -82,16 +83,6 @@ function topCategoryUrls(html) {
 }
 
 /**
- * Parse a price string like "3.900000" or "3900.00" into a plain number.
- * globusonline.cz stores prices as strings with six decimal places.
- */
-function parsePrice(s) {
-  if (s == null) return null;
-  const n = parseFloat(s);
-  return Number.isFinite(n) ? n : null;
-}
-
-/**
  * Extract the products on a category page from the urqlState cache. Returns
  * an array of product objects in the same output shape the old DOM-based
  * extractItems() produced.
@@ -104,33 +95,7 @@ function extractItems(html, categoryName) {
   const edges = q?.products?.edges;
   if (!Array.isArray(edges)) return [];
 
-  return edges
-    .map(edge => {
-      const p = edge.node;
-      if (!p || p.isSellingDenied) return null;
-      const price = p.price ?? {};
-      const currentPrice = parsePrice(price.priceWithVat);
-      if (currentPrice == null) return null;
-
-      const originalPrice = parsePrice(price.globusOriginalPrice);
-      const baseComparison = parsePrice(price.baseComparisonPrice);
-
-      return {
-        itemId: p.id != null ? String(p.id) : p.uuid,
-        itemName: p.fullName ?? p.name,
-        itemUrl: `${rootUrl}${p.slug}`,
-        img: p.mainImage?.url ?? null,
-        currentPrice,
-        originalPrice: originalPrice && originalPrice > currentPrice ? originalPrice : null,
-        currentUnitPrice: baseComparison,
-        useUnitPrice: p.productArticleType === "WEIGHT_PRODUCT",
-        discounted: originalPrice != null && originalPrice > currentPrice,
-        currency: "CZK",
-        category: categoryName,
-        inStock: p.availability?.status === "InStock"
-      };
-    })
-    .filter(Boolean);
+  return edges.map(edge => extractProduct(edge.node, categoryName)).filter(Boolean);
 }
 
 /**
