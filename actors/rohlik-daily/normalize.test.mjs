@@ -45,3 +45,22 @@ test("expiration sale is ignored", t => {
   t.is(result.currentPrice, 11.9);
   t.is(result.originalPrice, 19.9);
 });
+
+test("base price that already is the sale price takes the original from the sale", t => {
+  const result = normalize(
+    item(80.01, [
+      {
+        type: "longtermAction",
+        price: price(80.01),
+        pricePerUnit: price(1052.76),
+        originalPrice: price(88.9),
+        silent: false
+      },
+      { type: "expiration", price: price(66.68), originalPrice: price(80.01), silent: false }
+    ])
+  );
+  t.is(result.currentPrice, 80.01);
+  t.is(result.originalPrice, 88.9);
+  t.is(result.originalUnitPrice, 1169.73);
+  t.true(result.discounted);
+});
