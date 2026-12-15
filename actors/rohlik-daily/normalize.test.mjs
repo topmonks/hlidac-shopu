@@ -1,0 +1,47 @@
+import test from "ava";
+import { normalizeItem } from "./normalize.js";
+
+const price = amount => ({ amount, currency: "CZK" });
+
+// Trimmed items from /api/v1/products/prices, 15 Dec 2026
+const item = (base, sales) => ({ productId: 1, slug: "x", name: "x", price: price(base), sales });
+
+const normalize = it => normalizeItem({ item: it, categoriesById: {} });
+
+test("longtermAction sale is the current price", t => {
+  const result = normalize(
+    item(139.9, [{ type: "longtermAction", price: price(109.9), pricePerUnit: price(323.24), silent: false }])
+  );
+  t.is(result.currentPrice, 109.9);
+  t.is(result.currentUnitPrice, 323.24);
+  t.is(result.originalPrice, 139.9);
+  t.true(result.discounted);
+});
+
+test("personalized welcome price is ignored", t => {
+  const result = normalize(item(18.9, [{ type: "premium", welcomePrice: true, price: price(16.9), silent: false }]));
+  t.is(result.currentPrice, 18.9);
+  t.false(result.discounted);
+});
+
+test("cheapest sale wins, sales above the base price are ignored", t => {
+  const result = normalize(
+    item(129.9, [
+      { type: "sale", price: price(149.9), silent: false },
+      { type: "longtermAction", price: price(129.9), silent: false }
+    ])
+  );
+  t.is(result.currentPrice, 129.9);
+  t.false(result.discounted);
+});
+
+test("expiration sale is ignored", t => {
+  const result = normalize(
+    item(19.9, [
+      { type: "sale", price: price(11.9), silent: false },
+      { type: "expiration", price: price(8.75), silent: false }
+    ])
+  );
+  t.is(result.currentPrice, 11.9);
+  t.is(result.originalPrice, 19.9);
+});
