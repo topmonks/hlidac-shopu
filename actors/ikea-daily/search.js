@@ -94,15 +94,15 @@ function* categoryPagination(country, category, { max, pageSize }) {
  * @returns {string[]} category ids
  */
 export function readTopCategories(document) {
-  const nav = document.querySelector("div.hnf-inpage-nav");
+  const nav = document.querySelector(".hnf-inpage-nav");
   if (!nav) {
-    throw new Error("IKEA homepage: div.hnf-inpage-nav not found - DOM structure changed");
+    throw new Error("IKEA homepage: .hnf-inpage-nav not found - DOM structure changed");
   }
   const categories = Array.from(nav.querySelectorAll('a[data-tracking-label][href*="/cat/"]'))
     .map(link => link.getAttribute("data-tracking-label").split("|").at(-1).trim())
     .filter(Boolean);
   if (categories.length === 0) {
-    throw new Error("IKEA homepage: no category links found in div.hnf-inpage-nav - DOM structure changed");
+    throw new Error("IKEA homepage: no category links found in .hnf-inpage-nav - DOM structure changed");
   }
   return categories;
 }
