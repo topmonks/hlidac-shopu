@@ -77,11 +77,11 @@ export function normalizeItem({ item, categoriesById }) {
     useUnitPrice: item.textualAmount?.includes("cca"),
     category: breadCrumbs.join(" > ")
   };
-  // premium/welcome prices are per-user offers, expiration/multipack apply only to some pieces or amounts
+  // welcome price is shown to every logged-out visitor, expiration/multipack apply only to some pieces or amounts
   // price.amount is sometimes already the sale price, sale.originalPrice is the stable pre-sale price
   const originalOf = s => s.originalPrice?.amount ?? result.currentPrice;
   const sale = item.sales
-    .filter(s => ["sale", "longtermAction"].includes(s.type) && s.price?.amount < originalOf(s))
+    .filter(s => (["sale", "longtermAction"].includes(s.type) || s.welcomePrice) && s.price?.amount < originalOf(s))
     .sort((a, b) => a.price.amount - b.price.amount)[0];
   if (sale) {
     if (!sale.silent) {

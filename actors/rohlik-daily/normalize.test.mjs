@@ -18,8 +18,17 @@ test("longtermAction sale is the current price", t => {
   t.true(result.discounted);
 });
 
-test("personalized welcome price is ignored", t => {
-  const result = normalize(item(18.9, [{ type: "premium", welcomePrice: true, price: price(16.9), silent: false }]));
+test("welcome price counts as a discount", t => {
+  const result = normalize(
+    item(18.9, [{ type: "premium", welcomePrice: true, price: price(16.9), originalPrice: price(18.9), silent: false }])
+  );
+  t.is(result.currentPrice, 16.9);
+  t.is(result.originalPrice, 18.9);
+  t.true(result.discounted);
+});
+
+test("premium price without welcomePrice is ignored", t => {
+  const result = normalize(item(18.9, [{ type: "premium", welcomePrice: false, price: price(16.9), silent: false }]));
   t.is(result.currentPrice, 18.9);
   t.false(result.discounted);
 });
