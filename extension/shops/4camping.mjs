@@ -12,12 +12,14 @@ function discountedFrom(originalPrice, currentPrice) {
   return Number(originalPrice) > Number(currentPrice) ? originalPrice : null;
 }
 
-// coupon price ("se slevovým kódem") is the current price, the crossed-out price stays the original one
-// (the pre-coupon price when there is none), same as the 4camping actor; without a coupon the voucher block shows 0
-function prices({ price, oldPrice, couponPrice }) {
+// coupon price ("se slevovým kódem") is the current price; without a coupon the voucher block shows 0.
+// With a coupon and no sale, 4camping shows "Nejnižší cena 30 dní před slevou" instead of a crossed-out
+// price. That 30-day lowest price is the original price even when it is below the current one (#3743),
+// as with Datart. Otherwise the crossed-out price stays the original one (the pre-coupon price when there is none).
+function prices({ price, oldPrice, couponPrice, lowestPrice30Days }) {
   const originalPrice = discountedFrom(oldPrice, price);
   if (Number(couponPrice) > 0 && Number(couponPrice) < Number(price)) {
-    return { currentPrice: couponPrice, originalPrice: originalPrice ?? price };
+    return { currentPrice: couponPrice, originalPrice: lowestPrice30Days || originalPrice || price };
   }
   return { currentPrice: price, originalPrice };
 }
@@ -63,7 +65,9 @@ export class ForCamping extends AsyncShop {
           // HTML like `4&nbsp;049&nbsp;<span class="currency">Kč</span>`
           couponPrice: cleanPriceText(
             variant.voucher?.priceWithVoucherDiscountFormatted?.replace(/<[^>]*>|&nbsp;|\.(?=\d{3}\b)/g, "") ?? ""
-          )
+          ),
+          // same condition as 4camping uses to show the "Nejnižší cena 30 dní před slevou" box for a variant
+          lowestPrice30Days: variant.voucher && variant.discountPercent === null ? variant.priceOld : null
         }),
         imageUrl: variant.photoFilename ?? product.photoFile
       };
@@ -73,7 +77,8 @@ export class ForCamping extends AsyncShop {
     const { currentPrice, originalPrice } = prices({
       price: cleanPrice("#priceSellingVat"),
       oldPrice: cleanPrice("#productOldPrice"),
-      couponPrice: cleanPrice("#priceWithDiscount")
+      couponPrice: cleanPrice("#priceWithDiscount"),
+      lowestPrice30Days: cleanPrice(".product-detail__price-before-discount:not([hidden]) #productPriceBeforeDiscount")
     });
     const imageUrl = product.photoFile;
     return { itemId, title, currentPrice, originalPrice, imageUrl };
