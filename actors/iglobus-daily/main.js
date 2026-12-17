@@ -6,14 +6,13 @@ import { saveUniqProducts } from "@hlidac-shopu/actors-common/product.js";
 import rollbar from "@hlidac-shopu/actors-common/rollbar.js";
 import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, LogLevel, log } from "apify";
-import { extractProduct } from "./extract.js";
+import { extractProduct, rootUrl } from "./extract.js";
 
 // iGlobus rebranded to globusonline.cz in early 2026. Every shop.iglobus.cz
 // URL now 301-redirects to globusonline.cz, and the old /store/switch endpoint
 // returns 404 on the new site. The new site is a Next.js React app that
 // exposes all category and product data via a urqlState GraphQL cache embedded
 // in <script id="__NEXT_DATA__">, so scraping is JSON parsing, not DOM.
-const rootUrl = "https://globusonline.cz";
 const CATEGORY_PAGE_SIZE = 60; // edges per page in the ProductConnection response
 
 /** @enum {string} */

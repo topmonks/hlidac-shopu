@@ -1,4 +1,4 @@
-const rootUrl = "https://globusonline.cz";
+export const rootUrl = "https://globusonline.cz";
 
 /**
  * Parse a price string like "3.900000" or "3900.00" into a plain number.
