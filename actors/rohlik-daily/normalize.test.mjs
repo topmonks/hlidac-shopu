@@ -73,3 +73,15 @@ test("base price that already is the sale price takes the original from the sale
   t.is(result.originalUnitPrice, 1169.73);
   t.true(result.discounted);
 });
+
+test("welcome price on top of a longtermAction keeps the long-term original price", t => {
+  const result = normalize(
+    item(48.9, [
+      { type: "longtermAction", price: price(48.9), originalPrice: price(50.9), silent: false },
+      { type: "premium", welcomePrice: true, price: price(45.81), originalPrice: price(48.9), silent: false }
+    ])
+  );
+  t.is(result.currentPrice, 45.81);
+  t.is(result.originalPrice, 50.9);
+  t.true(result.discounted);
+});
