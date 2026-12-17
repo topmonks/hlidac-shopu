@@ -19,7 +19,9 @@ function discountedFrom(originalPrice, currentPrice) {
 function prices({ price, oldPrice, couponPrice, lowestPrice30Days }) {
   const originalPrice = discountedFrom(oldPrice, price);
   if (Number(couponPrice) > 0 && Number(couponPrice) < Number(price)) {
-    return { currentPrice: couponPrice, originalPrice: lowestPrice30Days || originalPrice || price };
+    // cleanPrice gives strings, a "0" would be truthy
+    const lowestPrice = Number(lowestPrice30Days) > 0 ? lowestPrice30Days : null;
+    return { currentPrice: couponPrice, originalPrice: lowestPrice ?? originalPrice ?? price };
   }
   return { currentPrice: price, originalPrice };
 }
