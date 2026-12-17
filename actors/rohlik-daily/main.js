@@ -8,6 +8,7 @@ import { defAtom } from "@thi.ng/atom";
 import { choices, partition, push, take, transduce } from "@thi.ng/transducers";
 import { Actor, Dataset, LogLevel, log } from "apify";
 import { Channel } from "core-async";
+import { normalizeItem } from "./normalize.js";
 
 /** @typedef {import("@hlidac-shopu/actors-common/stats.js").Stats} Stats */
 
@@ -19,100 +20,7 @@ const Label = {
   Detail: "detail"
 };
 
-/**
- * @typedef {Object} Category
- * @property {number} id
- * @property {number} occurrence
- * @property {number} position
- * @property {string} name
- * @property {boolean} aboveAverage
- * @property {string=} templateName
- * @property {string} link
- * @property {number} companyId
- * @property {number} parentId
- * @property {number[]} children
- */
-
-/**
- * @param {{categoryId: number, categoriesById: Object.<string, Category>}}
- * @returns {string[]}
- */
-function getBreadCrumbs({ categoryId, categoriesById }) {
-  const breadcrumbs = [];
-  while (categoriesById[categoryId]) {
-    const category = categoriesById[categoryId];
-    breadcrumbs.push(category.name);
-    categoryId = category.parentId;
-  }
-  breadcrumbs.reverse();
-  return breadcrumbs;
-}
-
-/**
- * @typedef {Object} Item
- * @property {number} productId
- * @property {string[]=} images
- * @property {string} name
- * @property {string} slug
- * @property {{amount: number, currency: string}} price
- * @property {{amount: number, currency: string}=} pricePerUnit
- * @property {{type: string, price: {amount: number}, priceForUnit?: {amount: number}}[]=} sales
- * @property {string} textualAmount
- */
-
-/**
- * @typedef {Object} ProductItem
- * @property {string | null} img
- * @property {number} itemId
- * @property {string} itemUrl
- * @property {string} itemName
- * @property {boolean} discounted
- * @property {number | null} currentPrice
- * @property {number | null} currentUnitPrice
- * @property {string | null} currency
- * @property {boolean} useUnitPrice
- * @property {number=} originalPrice
- * @property {number | null} originalUnitPrice
- * @property {number} mainCategoryId
- * @property {string} breadcrumbs
- */
-
-/**
- * @param {{item: Item, categoriesById: Object.<string, Category>}}
- * @returns {ProductItem}
- */
-export function normalizeItem({ item, categoriesById }) {
-  const breadCrumbs = getBreadCrumbs({
-    categoryId: item.mainCategoryId,
-    categoriesById
-  });
-  const result = {
-    img: item.images?.[0] ?? null,
-    itemId: item.productId ?? null,
-    itemUrl: `https://www.rohlik.cz/${item.productId}-${item.slug}`,
-    itemName: item.name,
-    discounted: false,
-    currentPrice: item.price?.amount ?? null,
-    currentUnitPrice: item.pricePerUnit?.amount ?? null,
-    currency: item.price?.currency ?? null,
-    useUnitPrice: item.textualAmount?.includes("cca"),
-    category: breadCrumbs.join(" > ")
-  };
-  if (item.sales.length !== 0) {
-    for (const sale of item.sales) {
-      if (sale.type === "sale") {
-        if (!sale.silent) {
-          result.originalPrice = result.currentPrice;
-          result.originalUnitPrice = result.currentUnitPrice;
-        }
-        result.currentPrice = sale.price?.amount ?? null;
-        result.currentUnitPrice = sale.priceForUnit?.amount ?? null;
-        result.discounted = true;
-      }
-    }
-  }
-  return result;
-}
+/** @typedef {import("./normalize.js").Category} Category */
 
 /**
  * @param {{categoryId: string, count: number, categoriesById: Object.<string, Category>}}
