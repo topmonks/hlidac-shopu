@@ -127,7 +127,7 @@ function toProduct(product, category) {
     originalPrice: isIkeaFamily ? null : originalPrice,
     currency: product.salesPrice.currencyCode,
     category,
-    discounted: Boolean(product.salesPrice?.previous),
+    discounted: !isIkeaFamily && Boolean(product.salesPrice?.previous),
     sale: null, // legacy column
     inStock: product.onlineSellable,
     rating: product.ratingValue,
