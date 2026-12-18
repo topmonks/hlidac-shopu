@@ -7,6 +7,7 @@ import { cleanPrice, saveUniqProducts } from "@hlidac-shopu/actors-common/produc
 import rollbar from "@hlidac-shopu/actors-common/rollbar.js";
 import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, log } from "apify";
+import { mediaCategories, nextListPage } from "./listing.js";
 
 /** @typedef {import("linkedom/types/interface/document").Document} Document */
 
@@ -132,16 +133,13 @@ async function main() {
       log.info("Processing", { url, label });
       switch (label) {
         case "LIST":
-          const nextPageHref = document.querySelector("#btn-load-more")?.getAttribute("href");
-          if (nextPageHref) {
-            const url = canonicalUrl(nextPageHref.trim());
-            const pageNumber = url.searchParams.get("currentPage");
-            url.searchParams.set("offsetPage", pageNumber);
-            log.info(`Adding pagination page ${url.href}`);
+          const nextPage = nextListPage(request.url, document.querySelector("#btn-load-more")?.getAttribute("href"));
+          if (nextPage) {
+            log.info(`Adding pagination page ${nextPage}`);
             stats.inc("pages");
             await crawler.requestQueue.addRequest(
               {
-                url: url.href,
+                url: nextPage,
                 userData: { label: "LIST" }
               },
               { forefront: true }
@@ -173,6 +171,11 @@ async function main() {
           );
           break;
         case "SUBLIST":
+          if (type === ActorType.Full) {
+            const categories = mediaCategories(document, request.url);
+            stats.add("categories", categories.length);
+            await crawler.requestQueue.addRequests(categories.map(url => ({ url, userData: { label: "SUBLIST" } })));
+          }
           stats.inc("pages");
           log.info(`Adding pagination page ${request.url}?sort=2&currentPage=1`);
           await crawler.requestQueue.addRequest(
