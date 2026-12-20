@@ -1,12 +1,6 @@
 const mediaCategoryPath = /^\/[a-z0-9-]*(eknih|e-knih|audiokn)[a-z0-9-]*$/;
 
-/**
- * E-books and audiobooks are too many for one listing, so we crawl their category tree.
- * Category pages link to more subcategories than the top page, so call this on every one.
- * @param {Document} document
- * @param {string} baseUrl
- * @returns {string[]}
- */
+// Category pages link to more subcategories than the top page, so this runs on every one of them
 export function mediaCategories(document, baseUrl) {
   const urls = document
     .querySelectorAll("a[href]")
@@ -17,13 +11,7 @@ export function mediaCategories(document, baseUrl) {
   return [...new Set(urls)];
 }
 
-/**
- * The shop lists at most 417 pages (~10k items). Past that "load more" points back to page 417,
- * so a capped listing cheapest first is continued as the same listing most expensive first.
- * @param {string} requestUrl current listing page
- * @param {string | null | undefined} nextPageHref href of the "load more" button
- * @returns {string | null} next listing page to crawl
- */
+// The shop shows at most 417 pages, then "load more" points back to page 417
 export function nextListPage(requestUrl, nextPageHref) {
   if (!nextPageHref) return null;
   const current = new URL(requestUrl);
@@ -34,4 +22,14 @@ export function nextListPage(requestUrl, nextPageHref) {
   // ponytail: both ends cover a listing up to ~20k items, beyond that split it into categories
   if (current.searchParams.get("sort") !== "2") return null;
   return `${current.origin}${current.pathname}?sort=3&currentPage=1`;
+}
+
+// Parsing only the product list (~80 of ~600 KB) is ~8x faster, and parsing is most of the CPU time
+export function productListHtml(html) {
+  const marker = html.indexOf('id="js-response-products"');
+  if (marker < 0) return html;
+  const start = html.lastIndexOf("<div", marker);
+  const end = html.indexOf('class="paging__pages"', marker);
+  if (end < 0) return html;
+  return html.slice(start, end);
 }

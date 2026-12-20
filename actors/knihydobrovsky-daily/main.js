@@ -7,7 +7,7 @@ import { cleanPrice, saveUniqProducts } from "@hlidac-shopu/actors-common/produc
 import rollbar from "@hlidac-shopu/actors-common/rollbar.js";
 import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, log } from "apify";
-import { mediaCategories, nextListPage } from "./listing.js";
+import { mediaCategories, nextListPage, productListHtml } from "./listing.js";
 
 /** @typedef {import("linkedom/types/interface/document").Document} Document */
 
@@ -129,7 +129,8 @@ async function main() {
         url,
         userData: { label }
       } = request;
-      const { document } = parseHTML(body.toString());
+      const html = body.toString();
+      const { document } = parseHTML(label === "LIST" ? productListHtml(html) : html);
       log.info("Processing", { url, label });
       switch (label) {
         case "LIST":

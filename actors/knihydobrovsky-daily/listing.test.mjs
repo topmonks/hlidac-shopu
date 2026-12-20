@@ -1,6 +1,6 @@
 import { parseHTML } from "@hlidac-shopu/actors-common/dom.js";
 import test from "ava";
-import { mediaCategories, nextListPage } from "./listing.js";
+import { mediaCategories, nextListPage, productListHtml } from "./listing.js";
 
 const listing = "https://www.knihydobrovsky.cz/e-knihy";
 
@@ -45,4 +45,33 @@ test("finds e-book and audiobook categories, not products or readers", t => {
     "https://www.knihydobrovsky.cz/e-knihy-young-adult",
     "https://www.knihydobrovsky.cz/audioknihy-fantasy"
   ]);
+});
+
+const page = list => `<html><body><nav><a href="/beletrie-eknihy">menu</a></nav>
+  <div id="snippet--categoryListBookSnippet"><div class="section pt-xs">
+  <div class="crossroad-products crossroad-products--list" id="js-response-products"><div class="row-main">
+  <ul class="reset">${list}</ul></div></div>
+  <div class="paging__pages"><a href="/e-knihy?currentPage=2">2</a></div></div><footer>…</footer></body></html>`;
+const products = '<li data-productinfo="1">A</li><li data-productinfo="2">B</li>';
+const loadMore = '<a id="btn-load-more" href="/e-knihy?currentPage=2&offsetPage=1&sort=2">Zobrazit další</a>';
+
+test("parses only the product list and the load more button", t => {
+  const { document } = parseHTML(productListHtml(page(products + loadMore)));
+  t.is(document.querySelectorAll("li[data-productinfo]").length, 2);
+  t.truthy(document.querySelector("#btn-load-more"));
+  t.is(document.querySelector("nav"), null);
+  t.is(document.querySelector("footer"), null);
+});
+
+test("keeps the products on the last page without load more", t => {
+  const { document } = parseHTML(productListHtml(page(products)));
+  t.is(document.querySelectorAll("li[data-productinfo]").length, 2);
+  t.is(document.querySelector("#btn-load-more"), null);
+});
+
+test("returns the whole page when the markup changed", t => {
+  const changed = `<div><ul>${products}</ul></div>`;
+  t.is(productListHtml(changed), changed);
+  const noPaging = page(products).replace("paging__pages", "pager");
+  t.is(productListHtml(noPaging), noPaging);
 });
