@@ -1,9 +1,9 @@
 import { PlaywrightCrawler } from "@crawlee/playwright";
+import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { ActorType } from "@hlidac-shopu/actors-common/actor-type.js";
 import { getInput } from "@hlidac-shopu/actors-common/crawler.js";
 import { uploadToKeboola } from "@hlidac-shopu/actors-common/keboola.js";
 import Rollbar from "@hlidac-shopu/actors-common/rollbar.js";
-import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { Actor, log } from "apify";
 import { parseHTML } from "linkedom";
 import { parseItems } from "./listing.js";
@@ -41,7 +41,8 @@ async function main() {
 
   const crawler = new PlaywrightCrawler({
     proxyConfiguration,
-    maxRequestRetries: Math.max(maxRequestRetries ?? 0, 6),
+    // About half of the navigations get a challenge even from a fresh Czech IP, a blocked one costs only ~4 kB
+    maxRequestRetries: Math.max(maxRequestRetries ?? 0, 15),
     maxConcurrency: 10,
     useSessionPool: true,
     persistCookiesPerSession: true,
@@ -53,8 +54,11 @@ async function main() {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     },
     preNavigationHooks: [
-      async ({ blockRequests }) => {
-        await blockRequests();
+      async ({ page }) => {
+        // Residential traffic is the main cost; scripts are not needed to pass, a challenge page alone loads ~2 MB
+        await page.route("**/*", route =>
+          ["document", "fetch"].includes(route.request().resourceType()) ? route.continue() : route.abort()
+        );
       }
     ],
     async requestHandler({ page, request }) {
@@ -82,12 +86,10 @@ async function main() {
         { producerId, pages }
       );
 
+      // Retry the whole brand on a new IP, pushing only part of it would leave holes in the price history
+      if (listings.includes(null)) throw new Error(`Some listing pages of ${request.url} stayed blocked`);
+
       for (const html of listings) {
-        if (html === null) {
-          log.error(`A listing page of ${request.url} failed`);
-          stats.inc("failed");
-          continue;
-        }
         const products = parseItems(parseHTML(html).document);
         stats.add(`items`, products.length);
         await Actor.pushData(products);
