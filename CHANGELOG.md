@@ -1,5 +1,9 @@
 # Extension
 
+## 2.4.17
+* Fixed the widget saying "Na slevě se shodneme" when the price went up and the shop's original price was below the current one, as on Tchibo (#3745)
+* Fixed 4camping.cz to use "Nejnižší cena 30 dní před slevou" as the original price for products with a coupon (#3743)
+
 ## 2.4.16
 * Fixed Alza.cz ignoring the coupon price ("Koupit s kódem") after Alza renamed the coupon row (#3735)
 * Fixed Tchibo.cz and Tchibo.sk not showing the chart when a product was opened from search results or a listing until the page was reloaded (#3726)
