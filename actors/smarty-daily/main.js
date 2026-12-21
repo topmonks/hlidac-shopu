@@ -44,6 +44,8 @@ async function main() {
     // About half of the navigations get a challenge even from a fresh Czech IP, a blocked one costs only ~4 kB
     maxRequestRetries: Math.max(maxRequestRetries ?? 0, 15),
     maxConcurrency: 10,
+    // Big brands (Apple) have 100+ listing pages fetched one by one
+    requestHandlerTimeoutSecs: 600,
     useSessionPool: true,
     persistCookiesPerSession: true,
     sessionPoolOptions: { sessionOptions: { maxErrorScore: 1 } },
