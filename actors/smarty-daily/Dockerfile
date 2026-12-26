@@ -1,4 +1,4 @@
-FROM apify/actor-node:24
+FROM apify/actor-node-playwright-chrome:24-1.64.1
 
 COPY package.json ./
 

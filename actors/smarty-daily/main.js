@@ -1,20 +1,25 @@
-import { LinkeDOMCrawler, createLinkeDOMRouter } from "@crawlee/linkedom";
+import { PlaywrightCrawler } from "@crawlee/playwright";
+import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { ActorType } from "@hlidac-shopu/actors-common/actor-type.js";
 import { getInput } from "@hlidac-shopu/actors-common/crawler.js";
 import { uploadToKeboola } from "@hlidac-shopu/actors-common/keboola.js";
 import Rollbar from "@hlidac-shopu/actors-common/rollbar.js";
-import { withPersistedStats } from "@hckr_/apify-persistent-stats";
-import { cleanPriceText } from "@hlidac-shopu/lib/parse.mjs";
 import { Actor, log } from "apify";
-
-// Not using Labels from actors-common cause we need two separate labels for listing
-const LABEL_CUSTOM = {
-  INDEX: `INDEX`,
-  LISTING_PREFLIGHT: `LISTING_PREFLIGHT`,
-  LISTING: `LISTING`
-};
+import { parseHTML } from "linkedom";
+import { parseItems } from "./listing.js";
 
 const baseUrl = "https://www.smarty.cz";
+const perPage = 24;
+
+async function getBrandUrls() {
+  // The sitemaps are not behind the Cloudflare challenge, so plain fetch works
+  const response = await fetch(`${baseUrl}/Feed/Sitemap/Producers`);
+  const xml = await response.text();
+  const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1]);
+  // https://www.smarty.cz/Vyrobce/samsung - we wanna just these
+  // https://www.smarty.cz/Vyrobce/samsung/mobilni-telefony - but not these deep urls
+  return urls.filter(url => url.split(`/`).length === 5);
+}
 
 async function main() {
   Rollbar.init();
@@ -27,79 +32,72 @@ async function main() {
     failed: 0
   });
 
+  // Cloudflare challenges every HTTP client (#2495), only a real browser on a Czech residential IP gets through
   const proxyConfiguration = await Actor.createProxyConfiguration({
     groups: proxyGroups,
+    countryCode: "CZ",
     useApifyProxy: !development
   });
 
-  const crawler = new LinkeDOMCrawler({
+  const crawler = new PlaywrightCrawler({
     proxyConfiguration,
-    maxRequestRetries,
-    requestHandler: createLinkeDOMRouter({
-      [LABEL_CUSTOM.INDEX]: async ({ window: { document }, crawler }) => {
-        const urls = Array.from(document.querySelectorAll(`url loc`)).map(el => el.innerText);
-        // https://www.smarty.cz/Vyrobce/samsung - we wanna just these
-        // https://www.smarty.cz/Vyrobce/samsung/mobilni-telefony - but not these deep urls
-        const brandsUrls = urls.filter(url => url.split(`/`).length === 5);
-        const { addedRequests } = await crawler.addRequests(
-          brandsUrls.map(url => ({
-            url: `${url}#us=1&s=n&pg=all`,
-            label: LABEL_CUSTOM.LISTING_PREFLIGHT
-          }))
+    // About half of the navigations get a challenge even from a fresh Czech IP, a blocked one costs only ~4 kB
+    maxRequestRetries: Math.max(maxRequestRetries ?? 0, 15),
+    maxConcurrency: 10,
+    // Big brands (Apple) have 100+ listing pages fetched one by one
+    requestHandlerTimeoutSecs: 600,
+    useSessionPool: true,
+    persistCookiesPerSession: true,
+    sessionPoolOptions: { sessionOptions: { maxErrorScore: 1 } },
+    launchContext: {
+      launchOptions: { args: ["--disable-blink-features=AutomationControlled"] },
+      // The default HeadlessChrome user agent is always challenged
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+    },
+    preNavigationHooks: [
+      async ({ page }) => {
+        // Residential traffic is the main cost; scripts are not needed to pass, a challenge page alone loads ~2 MB
+        await page.route("**/*", route =>
+          ["document", "fetch"].includes(route.request().resourceType()) ? route.continue() : route.abort()
         );
-        stats.add(`categories`, brandsUrls.length);
-      },
-      [LABEL_CUSTOM.LISTING_PREFLIGHT]: async ({ window: { document }, crawler }) => {
-        const producerId = document.querySelector(`#f_id`).value;
-        const count = +document.querySelector(`#fCount`).value;
-        const perPage = 12;
-        const pages = Math.ceil(count / perPage);
-        const urls = [];
-        for (let i = 1; i <= pages; i++) {
-          const url = `https://www.smarty.cz/Products/Product/ProducerProductItems?${new URLSearchParams({
-            id: producerId,
-            cg: `1`,
-            sort: null,
-            page: i.toString()
-          })}`;
-          urls.push(url);
-        }
-        await crawler.addRequests(
-          urls.map(url => ({
-            url,
-            label: "LISTING"
-          })),
-          {
-            forefront: true // makes debugging easier, cause it reveals problems in LISTING handler faster
+      }
+    ],
+    async requestHandler({ page, request }) {
+      const producerId = await page.$eval(`#f_id`, el => el.value);
+      const count = Number(await page.$eval(`#fCount`, el => el.value));
+      const pages = Math.ceil(count / perPage);
+
+      // Fetched from inside the page, so the requests carry the browser's fingerprint and cookies
+      const listings = await page.evaluate(
+        async ({ producerId, pages }) => {
+          const htmls = [];
+          for (let i = 1; i <= pages; i++) {
+            const url = `/Products/Product/ProducerProductItems?id=${producerId}&cg=1&sort=null&page=${i}`;
+            let html = null;
+            // Cloudflare challenges random single requests, a retry usually passes
+            for (let attempt = 0; attempt < 4 && html === null; attempt++) {
+              const response = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" } });
+              if (response.ok) html = await response.text();
+              else await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            htmls.push(html);
           }
-        );
-      },
-      [LABEL_CUSTOM.LISTING]: async ({ window: { document }, log }) => {
-        if (document.querySelector(`.errorPage`)) {
-          log.error(`errorPage`, { html: document.innerHTML });
-          return;
-        }
-        const products = Array.from(document.querySelectorAll(`.productList-item`)).map(el => {
-          const pid = el.getAttribute(`data-id`);
-          const productJson = JSON.parse(el.getAttribute(`data-gaItem`));
-          const urlRel = el.getAttribute(`data-url`);
-          return {
-            itemId: pid,
-            itemUrl: `${baseUrl}${urlRel}`,
-            itemName: productJson.name,
-            currentPrice: productJson.fullPrice,
-            originalPrice:
-              el.querySelector(`.font-crossed`) &&
-              parseFloat(cleanPriceText(el.querySelector(`.font-crossed`)?.textContent)),
-            currency: `CZK`,
-            img: el.querySelector(`picture img`)?.getAttribute(`src`),
-            inStock: productJson.available.includes(`Skladem`)
-          };
-        });
+          return htmls;
+        },
+        { producerId, pages }
+      );
+
+      // Retry the whole brand on a new IP, pushing only part of it would leave holes in the price history
+      if (listings.includes(null)) throw new Error(`Some listing pages of ${request.url} stayed blocked`);
+
+      for (const html of listings) {
+        const products = parseItems(parseHTML(html).document);
         stats.add(`items`, products.length);
         await Actor.pushData(products);
       }
-    }),
+      stats.inc(`categories`);
+    },
     failedRequestHandler({ request, log }, error) {
       log.error(`Request ${request.url} failed ${request.retryCount} times`, error);
       stats.inc("failed");
@@ -107,14 +105,9 @@ async function main() {
   });
 
   if (type === ActorType.Full) {
-    await crawler.run([{ url: `${baseUrl}/Feed/Sitemap/Producers`, label: LABEL_CUSTOM.INDEX }]);
+    await crawler.run(await getBrandUrls());
   } else if (type === ActorType.Test) {
-    await crawler.run([
-      {
-        url: `${baseUrl}/Vyrobce/samsung#us=1&s=n&pg=all`,
-        label: LABEL_CUSTOM.LISTING_PREFLIGHT
-      }
-    ]);
+    await crawler.run([`${baseUrl}/Vyrobce/samsung`]);
   } else {
     throw new Error(`Unknown actor type ${type}, supported types are ${ActorType.Full} and ${ActorType.Test}`);
   }
