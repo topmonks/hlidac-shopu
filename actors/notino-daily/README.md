@@ -12,8 +12,8 @@ proxy. JSON API blokované nejsou, aktor teď používá jen je (obyčejné HTTP
 podprsenky`. Původní dlouhá cesta ze stránky produktu (`category`/`subCategory`/`type`) jde získat přes
 `productDetailByMasterId`, ale jen 5 produktů na požadavek (zhruba dvojnásobná cena běhu) a i na SK je česky.
 
-Bez slevového kódu je `originalPrice` `null`: přeškrtnutá cena je jen v JSON-LD stránky produktu. Na 313 variantách
-nebyl žádný takový případ.
+Slevy se značí stejně jako dřív: se slevovým kódem je `originalPrice` běžná cena. Přeškrtnutá cena v JSON-LD stránky
+produktu je vždy běžná cena (`price`), takže bez kódu nic přeškrtnuté není (0 z 1 948 variant na náhodných stránkách).
 
 Test na platformě (datacentrové proxy, 4 GB): CZ 77 108 položek, SK 77 292, ~22 min a ~0,70 $ za běh, 0–2 blokované
 požadavky. Náhodný vzorek ze sitemapy: 98,9 % variant v datech, ceny stejné jako na stránkách produktů.

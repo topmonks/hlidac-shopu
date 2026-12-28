@@ -32,8 +32,7 @@ export function roundPrice(value, currency) {
  * Current and original price of a `VpProduct` from the product API.
  *
  * A voucher everyone can use is the current price and the regular price is the original one - that is
- * the price the product page crosses out (#3607, #3663). Without a voucher there is no original price:
- * the struck-through price is only in the JSON-LD of the product page, which notino.sk blocks.
+ * the price the product page crosses out (#3607, #3663). Without a voucher the page crosses nothing out.
  * @param {Object} variant `VpProduct`
  * @returns {{currentPrice: number, originalPrice: number | null, currency: string}}
  */
