@@ -1,19 +1,13 @@
 import { readFile } from "node:fs/promises";
-import { parseHTML } from "@hlidac-shopu/actors-common/dom.js";
 import test from "ava";
-import { isBlackFridayVariant, strikethroughPrices, variantPrices } from "./pricing.js";
+import { isBlackFridayVariant, variantPrices } from "./pricing.js";
 
 const fixture = async name => JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 
-// JSON-LD and the refill variant are taken from the live product pages of #3663 (5. 11. 2026)
-const pradaJsonLd = await fixture("prada-jsonld.json");
-const maybellineJsonLd = await fixture("maybelline-jsonld.json");
+// the refill variant is taken from the live product page of #3663 (5. 11. 2026)
 const pradaRefill = await fixture("prada-refill-variant.json");
 // Prada Paradoxe (4 variants) and Armani Stronger With You Duo Set from the live product pages (7. 11. 2026)
 const blackFridayVariants = await fixture("black-friday-variants.json");
-
-const documentWith = jsonLd =>
-  parseHTML(`<html><head><script type="application/ld+json">${JSON.stringify(jsonLd)}</script></head></html>`).document;
 
 const price = value => ({ value, currency: "CZK", tax: 21 });
 
@@ -48,31 +42,14 @@ const maybelline = {
   }
 };
 
-test("strikethroughPrices reads the struck-through price of every variant from JSON-LD", t => {
-  const prices = strikethroughPrices(documentWith(pradaJsonLd));
-  t.deepEqual(
-    Object.fromEntries(prices),
-    { "16377697": 3590, "16349161": 4050, "16377695": 3150, "16377696": 2050 },
-    "4 variants, each with its own price"
-  );
-  t.is(strikethroughPrices(documentWith(maybellineJsonLd)).size, 0, "nothing is crossed out on the mascara page");
-});
-
-test("strikethroughPrices keys a single offer without a variant id by an empty string", t => {
-  const offer = { ...pradaJsonLd.offers[1], url: "/prada/paradoxe-sweet-chemistry-parfemovana-voda-pro-zeny/" };
-  const prices = strikethroughPrices(documentWith({ ...pradaJsonLd, offers: offer }));
-  t.deepEqual(Object.fromEntries(prices), { "": 4050 });
-});
-
 test("voucher price is the current price, the regular (crossed-out) price is the original one", t => {
-  const strikethrough = strikethroughPrices(documentWith(pradaJsonLd));
-  t.deepEqual(variantPrices(prada90ml, strikethrough.get("16349161")), {
+  t.deepEqual(variantPrices(prada90ml), {
     currentPrice: 3442,
     originalPrice: 4050,
     currency: "CZK"
   });
   // real Apollo data: recentMinPrice 2331 used to become the original price, below the current one
-  t.deepEqual(variantPrices(pradaRefill, strikethrough.get("16377697")), {
+  t.deepEqual(variantPrices(pradaRefill), {
     currentPrice: 3051,
     originalPrice: 3590,
     currency: "CZK"
@@ -80,23 +57,11 @@ test("voucher price is the current price, the regular (crossed-out) price is the
 });
 
 test("voucher for 2 or more pieces is ignored and the historical maximum is not an original price", t => {
-  const strikethrough = strikethroughPrices(documentWith(maybellineJsonLd));
-  t.deepEqual(variantPrices(maybelline, strikethrough.get("16380808")), {
+  t.deepEqual(variantPrices(maybelline), {
     currentPrice: 335,
     originalPrice: null,
     currency: "CZK"
   });
-});
-
-test("without a voucher the struck-through price from JSON-LD is the original one", t => {
-  const variant = { ...maybelline, attributes: {} };
-  t.deepEqual(variantPrices(variant, 419), { currentPrice: 335, originalPrice: 419, currency: "CZK" });
-});
-
-test("original price that is not above the current one is dropped", t => {
-  const variant = { ...maybelline, attributes: {} };
-  t.is(variantPrices(variant, 335).originalPrice, null);
-  t.is(variantPrices(variant, 300).originalPrice, null);
 });
 
 test("price-based voucher counts even when a single item does not reach it (#3607)", t => {
