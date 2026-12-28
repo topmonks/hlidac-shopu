@@ -1,4 +1,4 @@
-import { HttpCrawler, useState } from "@crawlee/http";
+import { HttpCrawler } from "@crawlee/http";
 import { withPersistedStats } from "@hckr_/apify-persistent-stats";
 import { ActorType } from "@hlidac-shopu/actors-common/actor-type.js";
 import { getInput } from "@hlidac-shopu/actors-common/crawler.js";
@@ -38,6 +38,7 @@ import { isBlackFridayVariant, strikethroughPrices, variantPrices } from "./pric
  * (their voucher is tagged `blackfriday`). The `/black-friday/` listing hit the same `?f=` wall, so only
  * its first page was scraped, and it also lists sponsored products without the badge.
  * The retired homepage-menu discovery (`homepageRequests`) is in this file's git history.
+ * Now FULL and BF walk the category tree in the listing API and price the variants in the product API (no SK pages on DC IPs).
  */
 
 /** @enum {string} */
@@ -46,6 +47,9 @@ const Labels = {
   PRODUCT_SITEMAP: "PRODUCT_SITEMAP",
   CATEGORY_PAGE: "CATEGORY_PAGE",
   DETAIL_PAGE: "DETAIL_PAGE",
+  API_CATEGORY: "API_CATEGORY",
+  API_LISTING: "API_LISTING",
+  API_PRICES: "API_PRICES",
   COUNT: "COUNT",
   COUNT_PRODUCT: "COUNT_PRODUCT"
 };
@@ -54,6 +58,38 @@ const SITEMAP_URL_CZ = "https://www.notino.cz/sitemap.xml";
 const SITEMAP_URL_SK = "https://www.notino.sk/sitemap.xml";
 const BASE_URL = "https://www.notino.cz";
 const BASE_URL_SK = "https://www.notino.sk";
+// the real top categories of the menu, without the overlapping ones like "Akce" or "Muži"
+const TOP_CATEGORIES = {
+  CZ: [
+    "parfemy",
+    "kosmetika/dekorativni-kosmetika",
+    "kosmetika/vlasova-kosmetika",
+    "kosmetika/pletova-kosmetika",
+    "kosmetika/telova-kosmetika",
+    "pece-o-zuby",
+    "zdravi",
+    "bytove-parfemy",
+    "elektronika"
+  ],
+  SK: [
+    "parfemy",
+    "kozmetika/dekorativna-kozmetika",
+    "kozmetika/vlasova-kozmetika",
+    "kozmetika/pletova-kozmetika",
+    "kozmetika/telova-kozmetika",
+    "starostlivost-o-zuby",
+    "zdravie",
+    "bytove-parfemy",
+    "elektro"
+  ]
+};
+// the listing API returns at most 12000 products of a category, the children of a full one cover it
+const LISTING_LIMIT = 12000;
+// "Nejnovější": the default order shifts between pages, so products repeat and others are missed
+const SORT_NEWEST = 8;
+// the product API takes max 20 IDs per vpProductByIds and rejects too many aliases (5 work, 10 fail)
+const IDS_PER_ALIAS = 20;
+const PRICES_BATCH_SIZE = 100;
 
 /** @enum {string} */
 const Country = {
@@ -92,10 +128,7 @@ function isProductDetailSitemap(url) {
  */
 function handleProductUsingWindowObject(document, country, keepVariant) {
   log.debug("Handled by windowObject");
-  const dataStringFromScriptTag = document.querySelector("#__APOLLO_STATE__")?.innerHTML;
-  const productData = JSON.parse(dataStringFromScriptTag.replace(/;/g, ""));
-  let productGeneralData = Object.entries(productData).find(([_key, value]) => value?.category);
-  productGeneralData = (productGeneralData || ["", {}])[1];
+  const productData = apolloState(document);
   const variants = [];
   let itemBrand = "";
   for (const key in productData) {
@@ -106,10 +139,7 @@ function handleProductUsingWindowObject(document, country, keepVariant) {
       variants.push(parseInt(key.replace("CatalogVariant:", ""), 10));
     }
   }
-  const category = ["category", "subCategory", "type"]
-    .filter(key => productGeneralData[key])
-    .map(key => productGeneralData[key].join("/"))
-    .join("/");
+  const category = productCategory(productData);
 
   const rootUrl = getRootUrl(country);
   const strikethrough = strikethroughPrices(document);
@@ -151,6 +181,103 @@ function handleProductUsingWindowObject(document, country, keepVariant) {
 
 /**
  * @param {Document} document
+ */
+function apolloState(document) {
+  return JSON.parse(document.querySelector("#__APOLLO_STATE__").innerHTML.replace(/;/g, ""));
+}
+
+/**
+ * @param {Object} productData Apollo state of a product page
+ */
+function productCategory(productData) {
+  const product = Object.values(productData).find(value => value?.category) ?? {};
+  return ["category", "subCategory", "type"]
+    .filter(key => product[key])
+    .map(key => product[key].join("/"))
+    .join("/");
+}
+
+/**
+ * @param {string} rootUrl e.g. https://www.notino.sk
+ * @param {Object} body body of the listing API
+ * @param {string} uniqueKey
+ * @param {Object} userData
+ */
+function listingRequest(rootUrl, body, uniqueKey, userData) {
+  return {
+    url: `${rootUrl}/api/navigation/navigation/${new URL(rootUrl).host.replace("www.", "")}`,
+    method: "POST",
+    payload: JSON.stringify({ pageSize: 24, ...body }),
+    headers: { "content-type": "application/json", origin: rootUrl, referer: `${rootUrl}/` },
+    uniqueKey,
+    userData
+  };
+}
+
+/**
+ * The node of the requested category: by its URL, or the deepest node the API marks as selected.
+ * @param {Object[]} nodes `navigationTree` of the listing API
+ * @param {string} url e.g. /zubne-pasty/
+ */
+function findCategoryNode(nodes, url) {
+  for (const node of nodes ?? []) {
+    const found = findCategoryNode(node.subNodes, url);
+    if (found) return found;
+    if (node.url === url || node.isSelected) return node;
+  }
+}
+
+/**
+ * One POST to the product API for up to PRICES_BATCH_SIZE variants.
+ * @param {string} rootUrl e.g. https://www.notino.sk
+ * @param {{ id: string, category: string }[]} variants
+ */
+function pricesRequest(rootUrl, variants) {
+  const ids = variants.map(variant => variant.id);
+  const fields = [];
+  for (let i = 0; i < ids.length; i += IDS_PER_ALIAS) {
+    const chunk = JSON.stringify(ids.slice(i, i + IDS_PER_ALIAS));
+    fields.push(
+      `c${i}: vpProductByIds(ids: ${chunk}) { id url name fullAnnotation canBuy imageUrl brand { name } price { value currency } attributes }`
+    );
+  }
+  return {
+    url: `${rootUrl}/api/product/`,
+    method: "POST",
+    payload: JSON.stringify({ query: `query { ${fields.join(" ")} }` }),
+    headers: { "content-type": "application/json", origin: rootUrl, referer: `${rootUrl}/` },
+    uniqueKey: `prices:${ids.join(",")}`,
+    userData: { label: Labels.API_PRICES, variants }
+  };
+}
+
+/**
+ * @param {Object} variant `VpProduct` from the product API
+ * @param {string} category
+ * @param {string} rootUrl e.g. https://www.notino.sk
+ */
+function apiProduct(variant, category, rootUrl) {
+  // the master variant's URL has no /p-<id>/, the page URLs always have it
+  const path = /\/p-\d+\/$/.test(variant.url) ? variant.url : `${variant.url}p-${variant.id}/`;
+  const { currentPrice, originalPrice, currency } = variantPrices(variant);
+  // fullAnnotation repeats the gender of perfumes: "toaletná voda pre ženy pre ženy 100 ml"
+  const annotation = (variant.fullAnnotation ?? "").replace(/(\S+(?: \S+){0,2}) \1(?= |$)/g, "$1");
+  return {
+    itemId: variant.id,
+    itemUrl: `${rootUrl}${path}`,
+    itemName: `${variant.brand?.name ?? ""} ${variant.name ?? ""} ${annotation}`.replace(/ {2,}/g, " ").trim(),
+    discounted: originalPrice !== null,
+    currentPrice,
+    originalPrice,
+    currency,
+    img: variant.imageUrl ? `https://cdn.notinoimg.com/detail_main_lq/${variant.imageUrl}` : null,
+    category,
+    inStock: true
+  };
+}
+
+/**
+ * @param {Document} document
  * @param {import("@crawlee/http").Request} request
  */
 function handleProductUsingHTML(document, request) {
@@ -180,9 +307,11 @@ function handleProductUsingHTML(document, request) {
 async function main() {
   log.info("ACTOR - start");
 
-  const processedIds = await useState("processedIds", {});
+  const processedIds = await Actor.useState("processedIds", {});
   // Dedupe product URLs across the overlapping category + *_images_* sitemaps before enqueuing.
-  const seenProductUrls = await useState("seenProductUrls", {});
+  const seenProductUrls = await Actor.useState("seenProductUrls", {});
+  // variant ID -> deepest category path it was listed in, e.g. "Zuby/Zubní pasty/Bělicí pasty"
+  const variantCategories = await Actor.useState("variantCategories", {});
 
   rollbar.init();
 
@@ -240,6 +369,13 @@ async function main() {
       maxPoolSize: 600
     },
     ignoreSslErrors: true,
+    additionalMimeTypes: ["application/json"],
+    preNavigationHooks: [
+      (_ctx, gotOptions) => {
+        // Cloudflare 403s Safari/Firefox headers sent with got-scraping's Chrome-like TLS
+        gotOptions.headerGeneratorOptions = { browsers: ["chrome"] };
+      }
+    ],
     async requestHandler({ request, body, crawler, addRequests }) {
       const label = request.userData.label;
       log.info(`Processing ${request.url}, ${label}`);
@@ -341,6 +477,73 @@ async function main() {
           }
           break;
         }
+        case Labels.API_CATEGORY: {
+          const { urlPart, path } = request.userData;
+          const data = JSON.parse(html);
+          const node = findCategoryNode(data.navigationTree, `/${urlPart}/`);
+          if (!node) throw new Error(`Category ${urlPart} is missing in its navigationTree`);
+          // some names come with a trailing line break, e.g. "Zdravie\r\n"
+          const nodePath = [...path, node.name.trim()];
+          const children = (node.subNodes ?? []).filter(
+            child => child.url?.startsWith("/") && !child.url.includes("?")
+          );
+          await addRequests(
+            children.map(child => {
+              const childUrlPart = child.url.replace(/^\/|\/$/g, "");
+              return listingRequest(
+                getRootUrl(country),
+                { urlPart: childUrlPart, include: { navigationTree: true, listing: true } },
+                `category:${childUrlPart}`,
+                { label: Labels.API_CATEGORY, urlPart: childUrlPart, path: nodePath }
+              );
+            })
+          );
+          const { numberOfProducts, numberOfPages } = data.listing ?? {};
+          if (!numberOfProducts || numberOfProducts >= LISTING_LIMIT) break;
+          const pages = [];
+          for (let page = 1; page <= numberOfPages; page++) {
+            const filter = {
+              page,
+              sortBy: SORT_NEWEST,
+              navigationValues: node.filters ?? data.defaultNavigationValues
+            };
+            const body = { urlPart, include: { listing: true }, filter };
+            pages.push(
+              listingRequest(getRootUrl(country), body, `listing:${urlPart}:${page}`, {
+                label: Labels.API_LISTING,
+                path: nodePath
+              })
+            );
+          }
+          stats.add("pages", pages.length);
+          await addRequests(pages);
+          break;
+        }
+        case Labels.API_LISTING: {
+          const path = request.userData.path.join("/");
+          const depth = request.userData.path.length;
+          for (const product of JSON.parse(html).listing?.products ?? []) {
+            if (product.isSponsored) continue;
+            for (const id of new Set([product.id, ...(product.variants ?? []).map(variant => variant.id)])) {
+              const known = variantCategories[id];
+              if (!known || known.split("/").length < depth) variantCategories[id] = path;
+            }
+          }
+          break;
+        }
+        case Labels.API_PRICES: {
+          const { data, errors } = JSON.parse(html);
+          if (!data) throw new Error(`SK product API failed: ${JSON.stringify(errors)}`);
+          const categories = new Map(request.userData.variants.map(variant => [variant.id, variant.category]));
+          const products = Object.values(data)
+            .flat()
+            .filter(variant => variant?.canBuy && keepVariant(variant))
+            .map(variant => apiProduct(variant, categories.get(variant.id), getRootUrl(country)));
+          stats.add("JSON", products.length);
+          stats.add("crawledProducts", products.length);
+          await saveUniqProducts({ products, stats, processedIds });
+          break;
+        }
         case Labels.COUNT: {
           log.info("Downloading sitemap root");
           const requests = sitemapLocs()
@@ -385,13 +588,28 @@ async function main() {
       });
       break;
     default:
-      // Full and Black Friday: discover the whole catalog via the sitemap (see header comment).
-      startingRequests.push({
-        url: getSitemapUrl(country),
-        userData: { label: Labels.SITEMAP_INDEX }
-      });
+      // Full and Black Friday: walk the category tree of the listing API (see header comment).
+      for (const urlPart of TOP_CATEGORIES[country]) {
+        const body = { urlPart, include: { navigationTree: true, listing: true } };
+        startingRequests.push(
+          listingRequest(getRootUrl(country), body, `category:${urlPart}`, {
+            label: Labels.API_CATEGORY,
+            urlPart,
+            path: []
+          })
+        );
+      }
   }
   await crawler.run(testUrls ?? startingRequests);
+  const variants = Object.entries(variantCategories).map(([id, category]) => ({ id, category }));
+  if (variants.length) {
+    const priceRequests = [];
+    for (let i = 0; i < variants.length; i += PRICES_BATCH_SIZE) {
+      priceRequests.push(pricesRequest(getRootUrl(country), variants.slice(i, i + PRICES_BATCH_SIZE)));
+    }
+    log.info(`Pricing ${variants.length} variants in ${priceRequests.length} requests`);
+    await crawler.run(priceRequests, { purgeRequestQueue: false });
+  }
 
   log.info("Crawling finished.");
 
