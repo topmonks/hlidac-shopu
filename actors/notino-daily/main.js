@@ -186,6 +186,7 @@ async function main() {
     crawledProducts: 0,
     JSON: 0,
     failed: 0,
+    partlyFailed: 0,
     notBlackFriday: 0
   });
 
@@ -241,6 +242,9 @@ async function main() {
             children.map(child => categoryRequest(rootUrl, child.url.replace(/^\/|\/$/g, ""), nodePath))
           );
           const { numberOfProducts, numberOfPages } = data.listing ?? {};
+          if (numberOfProducts >= LISTING_LIMIT && !children.length) {
+            log.warning(`Category ${urlPart} has ${numberOfProducts} products and no subcategories, skipping it`);
+          }
           if (!numberOfProducts || numberOfProducts >= LISTING_LIMIT) break;
           const pages = [];
           for (let page = 1; page <= numberOfPages; page++) {
@@ -264,7 +268,9 @@ async function main() {
         case Labels.LISTING: {
           const path = request.userData.path.join("/");
           const depth = request.userData.path.length;
-          for (const product of data.listing?.products ?? []) {
+          // a 4xx other than 401/403/429 reaches the handler, so don't read it as an empty page
+          if (!data.listing) throw new Error(`No listing in ${request.uniqueKey}`);
+          for (const product of data.listing.products) {
             if (product.isSponsored) continue;
             for (const id of new Set([product.id, ...(product.variants ?? []).map(variant => variant.id)])) {
               const known = variantCategories[id];
@@ -275,6 +281,14 @@ async function main() {
         }
         case Labels.PRICES: {
           if (!data.data) throw new Error(`Product API failed: ${JSON.stringify(data.errors)}`);
+          // a failed alias comes back as null next to `errors`; on the last try keep the rest
+          if (data.errors?.length) {
+            if (request.retryCount < maxRequestRetries) {
+              throw new Error(`Product API partly failed: ${JSON.stringify(data.errors)}`);
+            }
+            log.warning(`Product API partly failed, saving the rest: ${JSON.stringify(data.errors)}`);
+            stats.inc("partlyFailed");
+          }
           const categories = new Map(request.userData.variants.map(variant => [variant.id, variant.category]));
           const products = Object.values(data.data)
             .flat()
@@ -286,7 +300,8 @@ async function main() {
           break;
         }
         case Labels.COUNT:
-          stats.add("items", data.listing?.numberOfProducts ?? 0);
+          if (!data.listing) throw new Error(`No listing in ${request.uniqueKey}`);
+          stats.add("items", data.listing.numberOfProducts);
           break;
       }
     },
