@@ -4,11 +4,12 @@
   "license": "EUPL-1.2",
   "type": "module",
   "dependencies": {
-    "@crawlee/linkedom": "3.18.1",
+    "@crawlee/playwright": "3.18.1",
     "@hckr_/apify-persistent-stats": "1.0.4",
     "@hlidac-shopu/actors-common": "3.2.6",
     "apify": "3.7.2",
-    "linkedom": "0.18.13"
+    "linkedom": "0.18.13",
+    "playwright": "1.64.1"
   },
   "devDependencies": {
     "@types/node": "24.13.6",

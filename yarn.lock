@@ -2699,23 +2699,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@crawlee/linkedom@npm:3.18.1":
-  version: 3.18.1
-  resolution: "@crawlee/linkedom@npm:3.18.1"
-  dependencies:
-    "@apify/timeout": "npm:^0.4.0"
-    "@apify/utilities": "npm:^2.7.10"
-    "@crawlee/http": "npm:3.18.1"
-    "@crawlee/types": "npm:3.18.1"
-    "@crawlee/utils": "npm:3.18.1"
-    cheerio: "npm:1.0.0-rc.12"
-    linkedom: "npm:^0.18.0"
-    ow: "npm:^0.28.2"
-    tslib: "npm:^2.4.0"
-  checksum: 10c0/290bfdddecf54c32326693f1f7b3b0ecbf7b2c4fc93b6f8811100ae47cec3052b4b7a8162896d0726556b358fe98b13213c61e72795f9b2ddb34acbc95215b30
-  languageName: node
-  linkType: hard
-
 "@crawlee/memory-storage@npm:3.14.1":
   version: 3.14.1
   resolution: "@crawlee/memory-storage@npm:3.14.1"
@@ -4832,13 +4815,14 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@hlidac-shopu/smarty-daily@workspace:actors/smarty-daily"
   dependencies:
-    "@crawlee/linkedom": "npm:3.18.1"
+    "@crawlee/playwright": "npm:3.18.1"
     "@hckr_/apify-persistent-stats": "npm:1.0.4"
     "@hlidac-shopu/actors-common": "npm:3.2.6"
     "@types/node": "npm:24.13.6"
     apify: "npm:3.7.2"
     apify-cli: "npm:1.10.0"
     linkedom: "npm:0.18.13"
+    playwright: "npm:1.64.1"
   languageName: unknown
   linkType: soft
 
@@ -17519,24 +17503,6 @@ __metadata:
     canvas:
       optional: true
   checksum: 10c0/c38cc20fd44942df2ecbba06c5d77f455ca4416ef915ea47a66340671ffed8802d6fea9e40ac6ee0f25b5351e75ed64fa10301d2d208ccc1c9915e8b410da71b
-  languageName: node
-  linkType: hard
-
-"linkedom@npm:^0.18.0":
-  version: 0.18.12
-  resolution: "linkedom@npm:0.18.12"
-  dependencies:
-    css-select: "npm:^5.1.0"
-    cssom: "npm:^0.5.0"
-    html-escaper: "npm:^3.0.3"
-    htmlparser2: "npm:^10.0.0"
-    uhyphen: "npm:^0.2.0"
-  peerDependencies:
-    canvas: ">= 2"
-  peerDependenciesMeta:
-    canvas:
-      optional: true
-  checksum: 10c0/d7e4f9f40e02da81effa4d462a1ea9e23c0ed2d478aa2f0a96279cf2b51b77e3e637d074c9d5d92877816ab9f4c098bcf5151c8ceb82855b60e9dbba2f91b143
   languageName: node
   linkType: hard
 
