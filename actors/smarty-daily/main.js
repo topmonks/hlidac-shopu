@@ -14,11 +14,14 @@ const perPage = 24;
 async function getBrandUrls() {
   // The sitemaps are not behind the Cloudflare challenge, so plain fetch works
   const response = await fetch(`${baseUrl}/Feed/Sitemap/Producers`);
+  if (!response.ok) throw new Error(`Brand sitemap returned ${response.status}`);
   const xml = await response.text();
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1]);
   // https://www.smarty.cz/Vyrobce/samsung - we wanna just these
   // https://www.smarty.cz/Vyrobce/samsung/mobilni-telefony - but not these deep urls
-  return urls.filter(url => url.split(`/`).length === 5);
+  const brandUrls = urls.filter(url => url.split(`/`).length === 5);
+  if (!brandUrls.length) throw new Error("No brands in the sitemap");
+  return brandUrls;
 }
 
 async function main() {
