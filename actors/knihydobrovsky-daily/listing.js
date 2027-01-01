@@ -31,5 +31,8 @@ export function productListHtml(html) {
   const start = html.lastIndexOf("<div", marker);
   const end = html.indexOf('class="paging__pages"', marker);
   if (end < 0) return html;
-  return html.slice(start, end);
+  const list = html.slice(start, end);
+  // if "load more" moved below the paging, the cut would end every listing after page 1
+  if (!list.includes("btn-load-more") && html.includes("btn-load-more")) return html;
+  return list;
 }

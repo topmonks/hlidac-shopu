@@ -75,3 +75,8 @@ test("returns the whole page when the markup changed", t => {
   const noPaging = page(products).replace("paging__pages", "pager");
   t.is(productListHtml(noPaging), noPaging);
 });
+
+test("returns the whole page when load more is below the paging", t => {
+  const moved = page(products).replace("<footer>", `${loadMore}<footer>`);
+  t.is(productListHtml(moved), moved);
+});
