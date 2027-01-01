@@ -1,3 +1,27 @@
+# 28.12.2026 — produkty z JSON API, notino.sk blokuje datacentrové IP
+
+SK běh vracel 0 produktů: notino.sk vrací 403 pro každou HTML stránku (sitemapu i stránky produktů) přes datacentrové
+proxy. JSON API blokované nejsou, aktor teď používá jen je (obyčejné HTTP, bez prohlížeče):
+
+- **výpis** (`POST /api/navigation/navigation/notino.{cz,sk}`) prochází strom kategorií od hlavních kategorií menu
+  (`TOP_CATEGORIES`) a vrací ID variant, 24 na stránku. Řadí se podle „Nejnovější“ (`sortBy: 8`), výchozí řazení se
+  mezi stránkami posouvá. Kategorie s 12 000+ produkty se nestránkuje, pokrývají ji podkategorie.
+- **ceny** (`POST /api/product/`, `vpProductByIds`) — 100 variant na požadavek (5 aliasů × 20 ID).
+
+`category` je nejhlubší cesta ve stromu kategorií (3 úrovně) v jazyce obchodu, např. `Matka a dieťa/Dojčenie/Vložky do
+podprsenky`. Původní dlouhá cesta ze stránky produktu (`category`/`subCategory`/`type`) jde získat přes
+`productDetailByMasterId`, ale jen 5 produktů na požadavek (zhruba dvojnásobná cena běhu) a i na SK je česky.
+
+Slevy se značí stejně jako dřív: se slevovým kódem je `originalPrice` běžná cena. Přeškrtnutá cena v JSON-LD stránky
+produktu je vždy běžná cena (`price`), takže bez kódu nic přeškrtnuté není (0 z 1 948 variant na náhodných stránkách).
+
+Test na platformě (datacentrové proxy, 4 GB): CZ 77 108 položek, SK 77 292, ~22 min a ~0,70 $ za běh, 0–2 blokované
+požadavky. Náhodný vzorek ze sitemapy: 98,9 % variant v datech, ceny stejné jako na stránkách produktů.
+
+`COUNT` sčítá produkty hlavních kategorií z výpisu, `TEST` projde jen „Zuby“. `testUrls` a `crawlVariantPages` už nejsou.
+
+---
+
 # 7.11.2026 — Black Friday ze sitemapy, jen produkty se štítkem Black Friday (GH #3672)
 
 `type: "BF"` bral jen první stránku `/black-friday/` (~28 produktů z ~12 000): její stránkování (`?f=`) vrací 403 od
